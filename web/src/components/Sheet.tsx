@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { isTopOverlay, registerOverlay } from '@/lib/overlays';
 import { Icon } from './Icon';
 
-export function Sheet({ title, onClose, children, className = '' }: { title: string; onClose: () => void; children: React.ReactNode; className?: string }) {
+export function Sheet({ title, onClose, children, className = '', hideHeading = false }: { title: string; onClose: () => void; children: React.ReactNode; className?: string; hideHeading?: boolean }) {
   const id = useId();
   const panel = useRef<HTMLElement>(null);
   const close = useRef(onClose); close.current = onClose;
@@ -48,8 +48,8 @@ export function Sheet({ title, onClose, children, className = '' }: { title: str
     };
   }, []);
   return createPortal(<div className="sheet-layer" data-closing={closing || undefined} style={viewport ? { top: viewport.top, height: viewport.height } : undefined} onPointerDown={event => { if (event.target === event.currentTarget) dismiss(); }}>
-    <section inert={closing} ref={panel} className={`sheet ${className}`} role="dialog" aria-modal="true" aria-labelledby={id}>
-      <header className="sheet-heading"><h2 id={id}>{title}</h2><button type="button" className="ib" aria-label={`关闭${title}`} onClick={dismiss}><Icon n="x" s={20} /></button></header>
+    <section inert={closing} ref={panel} className={`sheet ${className}`} role="dialog" aria-modal="true" aria-labelledby={hideHeading ? undefined : id} aria-label={hideHeading ? title : undefined}>
+      {!hideHeading && <header className="sheet-heading"><h2 id={id}>{title}</h2><button type="button" className="ib" aria-label={`关闭${title}`} onClick={dismiss}><Icon n="x" s={20} /></button></header>}
       {children}
     </section>
   </div>, document.body);

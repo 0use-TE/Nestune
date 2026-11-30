@@ -11,8 +11,8 @@ import { useApp } from '@/lib/app';
 import { personalPlaylistPath } from '@/lib/playlist-queue';
 import { CanvasSource } from './CanvasSource';
 
-export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purpose = 'friend' }: {
-  current: Song | null; busy: boolean; onShare: (id: string) => void; onClose: () => void; savedIds?: ReadonlySet<string>; purpose?: 'friend' | 'domain-share' | 'domain-add';
+export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purpose = 'friend', embedded = false }: {
+  current: Song | null; busy: boolean; onShare: (id: string) => void; onClose: () => void; savedIds?: ReadonlySet<string>; embedded?: boolean; purpose?: 'friend' | 'domain-share' | 'domain-add';
 }) {
   const app = useApp();
   const [tab, setTab] = useState<'current' | 'playlists' | 'search'>(current ? 'current' : 'playlists');
@@ -54,14 +54,13 @@ export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purp
   const adding = purpose === 'domain-add';
   const verb = adding ? '添加' : '分享';
 
-  return (
-    <Sheet className="chat-song-sheet" title={adding ? '添加到域歌单' : '分享歌曲'} onClose={onClose}>
-      <nav className="chips chat-song-tabs" aria-label="分享歌曲来源">{([['current', '当前歌曲'], ['playlists', '我的歌单'], ['search', '搜索']] as const).map(([value, label]) => <button type="button" key={value} className={`chip ${tab === value ? 'on' : ''}`} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}</button>)}</nav>
+  const content = <>
+      <nav className="chips chat-song-tabs" aria-label={adding ? "添加歌曲来源" : "分享歌曲来源"}>{([['current', '当前歌曲'], ['playlists', '我的歌单'], ['search', '搜索']] as const).map(([value, label]) => <button type="button" key={value} className={`chip ${tab === value ? 'on' : ''}`} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}</button>)}</nav>
       {tab === 'search' && <label className="chat-song-search">
         <Icon n="search" s={16} />
-        <input type="search" aria-label="搜索要分享的歌曲" placeholder="搜索歌曲或歌手" maxLength={100} value={query} onChange={e => setQuery(e.target.value)} />
+        <input type="search" aria-label={adding ? "搜索要添加的歌曲" : "搜索要分享的歌曲"} placeholder="搜索歌曲或歌手" maxLength={100} value={query} onChange={e => setQuery(e.target.value)} />
       </label>}
-      {tab === 'playlists' && <label className="chat-playlist-select sub sm">选择歌单<select aria-label="选择要分享歌曲的歌单" value={playlist} onChange={event => setPlaylist(event.target.value)}><option value="favorites">我喜欢的音乐</option>{app.playlists.map(item => <option key={item.id} value={String(item.id)}>{item.name}</option>)}</select></label>}
+      {tab === 'playlists' && <label className="chat-playlist-select sub sm">选择歌单<select aria-label={adding ? "选择要添加歌曲的歌单" : "选择要分享歌曲的歌单"} value={playlist} onChange={event => setPlaylist(event.target.value)}><option value="favorites">我喜欢的音乐</option>{app.playlists.map(item => <option key={item.id} value={String(item.id)}>{item.name}</option>)}</select></label>}
       {purpose === 'friend' && <p className="chat-drag-instruction sub sm">点右侧发送，或长按后拖到好友头像、聊天区域</p>}
       <div className="chat-song-results">
         {tab === 'current' && !shareable && <p className="sub">暂无可选的当前歌曲，可以从我的歌单里选择</p>}
@@ -75,9 +74,10 @@ export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purp
             <span className="chat-song-text"><b className="t1">{song.name}</b><small className="t1">{song.artists.map(artist => artist.name).join(' / ')}</small></span>
             <Icon n={saved ? 'check' : adding ? 'plus' : 'send'} s={16} />
           </button>;
-          return purpose === 'friend' ? <CanvasSource key={song.id} source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover, previewSong: song }}>{button}</CanvasSource> : button;
+          return (purpose === 'friend' || purpose === 'domain-add' && !saved) ? <CanvasSource key={song.id} source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover, previewSong: song }}>{button}</CanvasSource> : button;
         })}
       </div>
-    </Sheet>
-  );
+    </>;
+  if (embedded) return <div className="domain-add-songs">{content}</div>;
+  return <Sheet className="chat-song-sheet" title={adding ? '添加到域歌单' : '分享歌曲'} onClose={onClose}>{content}</Sheet>;
 }

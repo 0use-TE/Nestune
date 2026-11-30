@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { Song } from '@/lib/types';
+import { DOMAIN_SPRAY_COLORS, DOMAIN_SPRAY_LAYERS } from '@/lib/domain-spray';
 
 let directory: string;
 let database: typeof import('@/server/db');
@@ -54,6 +55,9 @@ it('isolates two durable domains and keeps membership, conversation and songs af
   expect(domains.readDomain(second, 1).songs).toEqual([]);
   const live = domains.joinDomainPlayback(listener(1), first);
   expect(social.socialState(listener(1)).rooms[0]).toMatchObject({ domain: { id:first, name:'午后' }, playback: {songId:'101',playing:false} });
+  expect(domains.readDomain(first, 2).nowPlaying).toMatchObject({ id: '101', playing: false });
+  social.controlListening(listener(1), live, '101', true);
+  expect(domains.listDomains(2).find(domain => domain.id === first)?.nowPlaying).toMatchObject({ id: '101', playing: true });
   expect(() => rooms.inviteGroupGuest(listener(1), live, 3)).toThrow(/域/);
   expect(domains.joinDomainPlayback(listener(2), first)).toBe(live);
   expect(() => domains.joinDomainPlayback(listener(1), second)).toThrow(/退出/);
@@ -83,4 +87,27 @@ it('keeps private uploads out of domain messages and playlists and checks the ow
   expect(() => domains.removeDomainSong(domain, 2, '101')).toThrow(/移除/);
   domains.removeDomainSong(domain, 1, '101');
   expect(domains.readDomain(domain, 2).songs).toHaveLength(0);
+});
+
+
+it('keeps each domain surface private to members and retains the newest valid strokes', () => {
+  const domain = domains.createDomain(1, '蓝墙');
+  const other = domains.createDomain(1, '空墙');
+  const color = DOMAIN_SPRAY_COLORS[0];
+  const point = [[200, 300]];
+  domains.inviteDomainMember(domain, 1, 2);
+  domains.inviteDomainMember(domain, 1, 3);
+  expect(domains.sprayDomain(domain, 1, color, point).brush).toBe('wide');
+  expect(domains.listDomains(3)[0].spray).toEqual([]);
+  expect(() => domains.sprayDomain(domain, 2, color, point)).toThrow(/找不到/);
+  domains.answerDomainInvite(domain, 2, true);
+  expect(() => domains.sprayDomain(domain, 2, '#ffffff', point)).toThrow(/无效/);
+  expect(() => domains.sprayDomain(domain, 2, color, [[-1, 300]])).toThrow(/无效/);
+  expect(() => domains.sprayDomain(domain, 2, color, point, 'unknown')).toThrow(/无效/);
+  const strokes = Array.from({ length: DOMAIN_SPRAY_LAYERS + 1 }, (_, index) =>
+    domains.sprayDomain(domain, 2, color, point, index % 2 ? 'fine' : 'solid'));
+  expect(strokes[0].brush).toBe('solid');
+  expect(strokes[1].brush).toBe('fine');
+  expect(domains.readDomain(domain, 2).spray).toEqual(strokes.slice(1));
+  expect(domains.readDomain(other, 1).spray).toEqual([]);
 });

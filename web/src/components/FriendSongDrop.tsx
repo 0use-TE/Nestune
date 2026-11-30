@@ -43,6 +43,7 @@ export function FriendSongDrop() {
       setOver(id);
     };
     const begin = (event: Event) => {
+      if (document.querySelector('[data-domain-stage]')) return;
       const drag = (event as CustomEvent<Drag>).detail;
       if (pending.current || !drag?.source?.songId || drag.source.kind !== 'song' || isDeviceSong(drag.source.songId)) return;
       active.current = drag; document.body.dataset.friendSongDrag = ''; setGhost(drag); highlight(recipient(drag.x, drag.y));

@@ -1,5 +1,6 @@
 import type { SharedQueue } from './shared-queue';
 import type { Song } from './types';
+import type { DomainSprayStroke } from './domain-spray';
 export const PRESENCE_TIMEOUT_MS = 35_000;
 export const LISTENING_ROOM_CAPACITY = 8;
 export type ListeningTrack = { id: string; name: string; artist: string };
@@ -37,6 +38,8 @@ export type ListeningRoom = {
 export type DomainSummary = {
   id: number; name: string; ownerId: number | null; members: number;
   invited: boolean; listeners: number; track: string | null;
+  nowPlaying?: (SharedSong & { playing: boolean }) | null;
+  spray?: DomainSprayStroke[];
 };
 export type DomainMessage = Omit<Message, 'senderId'> & { senderId: number | null };
 export type DomainDetail = DomainSummary & {

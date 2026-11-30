@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { DOMAIN_SPRAY_LAYERS, parseDomainSpray, type DomainSprayPaths } from '@/lib/domain-spray';
 import { LISTENING_ROOM_CAPACITY, type DomainDetail, type DomainMessage, type DomainSummary, type SharedSong } from '@/lib/social-types';
 import { changeQueue, type SharedQueue } from '@/lib/shared-queue';
 import type { Song } from '@/lib/types';
@@ -28,11 +29,18 @@ function summary(domain: Domain, invited = false): DomainSummary {
   const room = invited ? undefined : liveRoom(domain.id);
   const queue = room?.queue_data ? JSON.parse(room.queue_data) as SharedQueue : null;
   const song = room && queue ? queue.entries[queue.index]?.song : undefined;
+  const nowPlaying = room && song && canListenTogether(room, song.id)
+    ? { id: song.id, name: song.name, cover: song.cover ?? null, artist: song.artists.map(artist => artist.name).join(' / '), playing: !!room.playing }
+    : null;
   const members = one<{ n: number }>('SELECT count(*) n FROM listening_domain_members WHERE domain_id=?', domain.id)!.n;
   return {
     id: domain.id, name: domain.name, ownerId: domain.owner_id, members, invited,
     listeners: room ? groupMembers(room.id).length : 0,
-    track: room?.playing && song && canListenTogether(room, song.id) ? song.name : null,
+    track: nowPlaying?.playing ? nowPlaying.name : null,
+    nowPlaying,
+    spray: invited ? [] : all<{ id: number; stroke: string }>(
+      'SELECT id,stroke FROM listening_domain_spray WHERE domain_id=? ORDER BY id', domain.id,
+    ).map(({ id, stroke }) => ({ ...JSON.parse(stroke) as DomainSprayPaths, id })),
   };
 }
 
@@ -137,6 +145,19 @@ export function sendDomainMessage(domain: number, user: number, text: string, so
   const card: SharedSong | undefined = song && { id: song.id, name: song.name, artist: song.artists.map(artist => artist.name).join(' / '), cover: song.cover ?? null };
   run('INSERT INTO listening_domain_messages(domain_id,sender_id,text,song,sent_at) VALUES(?,?,?,?,?)',
     domain, user, text, card ? JSON.stringify(card) : null, now());
+}
+
+export function sprayDomain(domain: number, user: number, color: unknown, points: unknown, brush?: unknown) {
+  return roomTransaction(() => {
+    requireDomain(domain, user);
+    const path = parseDomainSpray(color, points, brush);
+    if (!path) throw fail(400, '喷色数据无效');
+    const id = Number(run('INSERT INTO listening_domain_spray(domain_id,stroke) VALUES(?,?)', domain, JSON.stringify(path)).lastInsertRowid);
+    run(`DELETE FROM listening_domain_spray WHERE domain_id=? AND id IN (
+      SELECT id FROM listening_domain_spray WHERE domain_id=? ORDER BY id DESC LIMIT -1 OFFSET ?
+    )`, domain, domain, DOMAIN_SPRAY_LAYERS);
+    return { ...path, id };
+  });
 }
 
 export function addDomainSong(domain: number, user: number, song: Song) {

@@ -22,6 +22,6 @@ export function MusicArtwork({ item, spinning = false }: { item: ArtworkItem; sp
   return <div className="nc-music-art"><Vinyl song={item.song} spinning={spinning} /></div>;
 }
 
-function Vinyl({ song, spinning = false }: { song: Song; spinning?: boolean }) {
+export function Vinyl({ song, spinning = false }: { song: Pick<Song, 'id' | 'name' | 'cover'>; spinning?: boolean }) {
   return <div className={`nc-disc ${spinning ? 'nc-spinning' : ''}`}><Cover src={song.cover} seed={song.id || song.name} /><i className="nc-spindle" /></div>;
 }

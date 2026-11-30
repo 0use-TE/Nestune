@@ -286,6 +286,12 @@ function open() {
       added_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
       UNIQUE (domain_id, song_id)
     );
+    CREATE TABLE IF NOT EXISTS listening_domain_spray (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      domain_id INTEGER NOT NULL REFERENCES listening_domains(id) ON DELETE CASCADE,
+      stroke TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS listening_domain_spray_order ON listening_domain_spray(domain_id, id DESC);
     CREATE TABLE IF NOT EXISTS listening_domain_messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       domain_id INTEGER NOT NULL REFERENCES listening_domains(id) ON DELETE CASCADE,

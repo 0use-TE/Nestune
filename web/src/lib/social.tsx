@@ -110,7 +110,8 @@ function SocialSession({ userId, children }: { userId: number; children: ReactNo
       receivedAt.current = Date.now();
       latest.current = next;
       setState(next); setDirectory(next.people);
-      if (data.action === 'joinDomain' || data.action === 'leave') window.dispatchEvent(new Event('nt:domain-refresh'));
+      if (data.action === 'joinDomain' || data.action === 'leave' ||
+          (data.action === 'roomQueue' || data.action === 'roomPlayback') && next.rooms.some(room => room.domain && room.id === data.roomId)) window.dispatchEvent(new Event('nt:domain-refresh'));
       setError('');
       return next;
     });
