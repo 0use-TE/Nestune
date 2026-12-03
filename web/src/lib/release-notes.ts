@@ -8,6 +8,16 @@ export type ReleaseNote = {
 };
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.2.40',
+    date: '2026 年 12 月 4 日',
+    title: '域成员权限统一',
+    summary: '所有域成员都能邀请好友、控制播放和维护共同播放列表。',
+    sections: [
+      { title: '一起管理', paragraphs: ['成员可以播放、暂停、切歌、调整进度，也可以添加歌曲、移除任意一首歌或清空共同播放列表。'] },
+      { title: '删除域', paragraphs: ['只有域主可以删除整个域，操作前需要确认。域主退出时，最早加入的剩余成员会接任。'] },
+    ],
+  },
+  {
     version: '1.2.39',
     date: '2026 年 12 月 3 日',
     title: '域播放列表合并，成员都能切歌',

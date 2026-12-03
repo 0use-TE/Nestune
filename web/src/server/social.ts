@@ -265,7 +265,7 @@ export function controlListening({ userId: user, sessionId }: Listener, room: nu
   const group = groupRoom(room);
   if (group) {
     requireGroupMember({ userId: user, sessionId }, room);
-    if (group.host_id !== user) throw fail(403, '只有房主可以控制播放');
+    if (!group.domain_id && group.host_id !== user) throw fail(403, '只有房主可以控制播放');
     if (group.song_id !== song) throw fail(409, '房间或歌曲已切换');
     if (target === group.playing) return;
     run(`UPDATE listening_rooms SET position=min(86400,position+CASE WHEN playing=1 THEN max(0,?-updated_at)/1000.0 ELSE 0 END),

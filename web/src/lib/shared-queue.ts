@@ -14,9 +14,7 @@ export type QueueCommand =
   | { type: 'next'; automatic?: boolean; version?: number }
   | { type: 'seek'; position: number };
 export function canEditSharedQueue(isGroup: boolean, isDomain: boolean, isHost: boolean, command: string) {
-  if (!isGroup || isHost) return true;
-  if (['append', 'appendMany', 'appendCanvas'].includes(command)) return true;
-  return isDomain && ['playNow', 'jump', 'next', 'prev'].includes(command);
+  return !isGroup || isDomain || isHost || ['append', 'appendMany', 'appendCanvas'].includes(command);
 }
 
 export type QueueSeed = { ids: string[]; index: number; position: number; playing: boolean; mode: PlaybackMode; shuffle?: ShuffleState };

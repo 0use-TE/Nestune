@@ -76,7 +76,7 @@ it('isolates two durable domains and keeps membership, conversation and songs af
   expect(domains.readDomain(first, 1).songs).toHaveLength(2);
 });
 
-it('keeps private uploads out of domain messages and playlists and checks the owner of a playlist entry', () => {
+it('keeps private uploads out of domain queues and lets members remove songs while nobody is listening', () => {
   const domain = domains.createDomain(1, '私密测试域');
   domains.inviteDomainMember(domain, 1, 2);
   domains.answerDomainInvite(domain, 2, true);
@@ -86,8 +86,8 @@ it('keeps private uploads out of domain messages and playlists and checks the ow
   expect(() => domains.addDomainSong(domain, 1, privateSong)).toThrow(/公开/);
   expect(() => domains.sendDomainMessage(domain, 1, '', privateSong)).toThrow(/公开/);
   domains.addDomainSong(domain, 1, song('101'));
-  expect(() => domains.removeDomainSong(domain, 2, '101')).toThrow(/移除/);
-  domains.removeDomainSong(domain, 1, '101');
+  expect(() => domains.removeDomainSong(domain, 3, '101')).toThrow(/找不到/);
+  domains.removeDomainSong(domain, 2, '101');
   expect(domains.readDomain(domain, 2).songs).toHaveLength(0);
 });
 
@@ -115,7 +115,7 @@ it('keeps each domain surface private to members and retains the newest valid st
 });
 
 
-it('lets a joined member switch songs and keeps host queue edits when the room ends', async () => {
+it('lets a joined member switch and remove songs and keeps queue edits when the room ends', async () => {
   const { editListeningQueue } = await import('@/server/listening-queue');
   const domain = domains.createDomain(1, '共同播放列表');
   domains.inviteDomainMember(domain, 1, 2);
@@ -130,8 +130,10 @@ it('lets a joined member switch songs and keeps host queue edits when the room e
   expect(social.socialState(listener(1)).rooms[0].playback).toMatchObject({ songId: '102', playing: true });
   await editListeningQueue(listener(2), room, { type: 'prev' });
   expect(domains.readDomain(domain, 1).currentQueueKey).toBe(first.key);
-  await editListeningQueue(listener(1), room, { type: 'remove', key: first.key });
+  await expect(editListeningQueue(listener(3), room, { type: 'remove', key: first.key })).rejects.toThrow(/设备/);
+  await editListeningQueue(listener(2), room, { type: 'remove', key: first.key });
   expect(domains.readDomain(domain, 2).songs.map(({ key }) => key)).toEqual([second.key]);
+  expect(social.socialState(listener(1)).rooms[0].playback).toMatchObject({ songId: '102', playing: true });
   social.leaveListening(listener(1), room);
   social.leaveListening(listener(2), room);
   const reopened = domains.joinDomainPlayback(listener(2), domain);
@@ -139,6 +141,38 @@ it('lets a joined member switch songs and keeps host queue edits when the room e
   expect(social.socialState(listener(2)).rooms[0].queue?.entries.map(({ key }) => key)).toEqual([second.key]);
   domains.removeDomainSong(domain, 2, undefined, second.key);
   expect(social.socialState(listener(2)).rooms[0].queue?.entries).toEqual([]);
+});
+
+it('gives every domain member the same playback and invitation controls and reserves domain deletion to its owner', async () => {
+  const { editListeningQueue } = await import('@/server/listening-queue');
+  const domain = domains.createDomain(1, '一起管理');
+  domains.inviteDomainMember(domain, 1, 2);
+  domains.answerDomainInvite(domain, 2, true);
+  database.run('INSERT INTO friendships(low_id,high_id,requested_by,accepted) VALUES(2,3,2,1)');
+  domains.inviteDomainMember(domain, 2, 3);
+  expect(domains.readDomain(domain, 2).pendingIds).toEqual([3]);
+  expect(() => domains.deleteDomain(domain, 2)).toThrow(/域主/);
+  expect(() => domains.deleteDomain(domain, 3)).toThrow(/找不到/);
+
+  domains.addDomainSong(domain, 1, song('101'));
+  const room = domains.joinDomainPlayback(listener(1), domain);
+  domains.joinDomainPlayback(listener(2), domain);
+  expect(() => social.controlListening(listener(3), room, '101', true)).toThrow(/设备/);
+  social.controlListening(listener(2), room, '101', true);
+  await editListeningQueue(listener(2), room, { type: 'seek', position: 10 });
+  await editListeningQueue(listener(2), room, { type: 'mode' });
+  expect(social.socialState(listener(1)).rooms[0].queue?.mode).toBe('all');
+  expect(social.socialState(listener(1)).rooms[0].playback?.position).toBeGreaterThanOrEqual(10);
+  social.controlListening(listener(2), room, '101', false);
+  expect(social.socialState(listener(1)).rooms[0].playback?.playing).toBe(false);
+  await editListeningQueue(listener(2), room, { type: 'clear' });
+  expect(domains.readDomain(domain, 1).songs).toEqual([]);
+
+  domains.leaveDomain(listener(1), domain);
+  expect(domains.readDomain(domain, 2).ownerId).toBe(2);
+  expect(domains.deleteDomain(domain, 2).sort()).toEqual([2, 3]);
+  expect(social.socialState(listener(2)).rooms).toHaveLength(0);
+  expect(domains.listDomains(3)).toEqual([]);
 });
 
 it('migrates the original domain songs and preserves an active room queue order and selection', () => {

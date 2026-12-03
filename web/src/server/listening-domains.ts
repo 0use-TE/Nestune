@@ -25,6 +25,15 @@ export function requireDomain(domain: number, user: number) {
   return row;
 }
 
+function firstDomainMember(domain: number, except?: number) {
+  return one<{ user_id: number }>(`SELECT user_id FROM listening_domain_members
+    WHERE domain_id=? AND (? IS NULL OR user_id<>?) ORDER BY joined_at,user_id LIMIT 1`, domain, except ?? null, except ?? null)?.user_id ?? null;
+}
+
+function domainOwner(domain: Domain) {
+  return domain.owner_id ?? firstDomainMember(domain.id);
+}
+
 function summary(domain: Domain, invited = false): DomainSummary {
   const room = invited ? undefined : liveRoom(domain.id);
   const queue = room?.queue_data ? JSON.parse(room.queue_data) as SharedQueue : null;
@@ -34,7 +43,7 @@ function summary(domain: Domain, invited = false): DomainSummary {
     : null;
   const members = one<{ n: number }>('SELECT count(*) n FROM listening_domain_members WHERE domain_id=?', domain.id)!.n;
   return {
-    id: domain.id, name: domain.name, ownerId: domain.owner_id, members, invited,
+    id: domain.id, name: domain.name, ownerId: invited ? null : domainOwner(domain), members, invited,
     listeners: room ? groupMembers(room.id).length : 0,
     track: nowPlaying?.playing ? nowPlaying.name : null,
     nowPlaying,
@@ -105,7 +114,7 @@ export function readDomain(domain: number, user: number): DomainDetail {
   return {
     ...summary(row),
     memberIds: all<{ user_id: number }>('SELECT user_id FROM listening_domain_members WHERE domain_id=? ORDER BY joined_at,user_id', domain).map(member => member.user_id),
-    pendingIds: row.owner_id === user ? all<{ user_id: number }>('SELECT user_id FROM listening_domain_invites WHERE domain_id=?', domain).map(member => member.user_id) : [],
+    pendingIds: all<{ user_id: number }>('SELECT user_id FROM listening_domain_invites WHERE domain_id=?', domain).map(member => member.user_id),
     currentQueueKey: room ? queue.entries[queue.index]?.key ?? null : null,
     songs: queue.entries.map(({ key, song, addedBy }) => ({ key, song, addedBy: addedBy ?? null })),
     ...readDomainMessages(domain, user),
@@ -123,7 +132,7 @@ export function createDomain(user: number, name: string) {
 
 export function inviteDomainMember(domain: number, user: number, peer: number) {
   roomTransaction(() => {
-    if (requireDomain(domain, user).owner_id !== user) throw fail(403, '请由域主发出邀请');
+    requireDomain(domain, user);
     if (!one(`SELECT 1 FROM friendships f JOIN users u ON u.id=? AND u.status='active'
       WHERE low_id=min(?,?) AND high_id=max(?,?) AND accepted=1`, peer, user, peer, user, peer)) throw fail(403, '只能邀请好友');
     if (isMember(domain, peer)) return;
@@ -159,11 +168,24 @@ export function joinDomainPlayback(listener: Listener, domain: number) {
 export function leaveDomain(listener: Listener, domain: number) {
   roomTransaction(() => {
     const row = requireDomain(domain, listener.userId);
-    if (row.owner_id === listener.userId) throw fail(409, '域主可以退出同步播放，域会保留');
+    if (domainOwner(row) === listener.userId) {
+      const next = firstDomainMember(domain, listener.userId);
+      if (next === null) throw fail(409, '你是最后一位成员，可以直接删除这个域');
+      run('UPDATE listening_domains SET owner_id=? WHERE id=?', next, domain);
+    }
     const room = liveRoom(domain);
     const device = room && groupMembers(room.id).find(item => item.user_id === listener.userId);
     if (room && device) dropGroupDevice(room, { userId: listener.userId, sessionId: device.session_id }, now());
     run('DELETE FROM listening_domain_members WHERE domain_id=? AND user_id=?', domain, listener.userId);
+  });
+}
+
+export function deleteDomain(domain: number, user: number) {
+  return roomTransaction(() => {
+    if (domainOwner(requireDomain(domain, user)) !== user) throw fail(403, '只有域主可以删除这个域');
+    const audience = domainAudience(domain);
+    run('DELETE FROM listening_domains WHERE id=?', domain);
+    return audience;
   });
 }
 
@@ -205,11 +227,10 @@ export function addDomainSong(domain: number, user: number, song: Song) {
 
 export function removeDomainSong(domain: number, user: number, songId?: string, entryKey?: string) {
   return roomTransaction(() => {
-    const { owner_id } = requireDomain(domain, user);
+    requireDomain(domain, user);
     const room = liveRoom(domain);
     const queue = readDomainQueue(domain, user, room);
-    const entry = queue.entries.find(item => (entryKey ? item.key === entryKey : item.song.id === songId) &&
-      (user === owner_id || user === room?.host_id || user === item.addedBy));
+    const entry = queue.entries.find(item => entryKey ? item.key === entryKey : item.song.id === songId);
     if (!entry) throw fail(404, '找不到你可以移除的歌曲');
     updateDomainQueue(domain, room, changeQueue(queue, { type: 'remove', key: entry.key }, roomPosition(room), !!room?.playing));
   });

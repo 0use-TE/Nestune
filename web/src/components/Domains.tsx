@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react';
-import { api, post } from '@/lib/api';
+import { ApiError, api, post } from '@/lib/api';
 import { useApp } from '@/lib/app';
 import { useSocial } from '@/lib/social';
 import { inviteFriends, type DomainDetail, type DomainMessage, type DomainSummary } from '@/lib/social-types';
@@ -116,7 +116,9 @@ function useDomains<T>(path: string) {
       api<T>(path, { signal: next.signal }).then(value => {
         if (!next.signal.aborted) { setData(value); setError(''); }
       }).catch(error => {
-        if (!next.signal.aborted) setError(error instanceof Error ? error.message : '域暂时无法加载');
+        if (next.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 404) setData(undefined);
+        setError(error instanceof Error ? error.message : '域暂时无法加载');
       });
     }
     function onVisible() { if (!document.hidden) refresh(); }
@@ -214,7 +216,7 @@ function DomainPage({ id }: { id: number }) {
   const router = useRouter();
   const { data, error } = useDomains<{ domain: DomainDetail }>('/api/domains?id=' + id);
   const domain = data?.domain;
-  const [panel, setPanel] = useState<'members' | 'invite' | 'spray' | null>(null);
+  const [panel, setPanel] = useState<'members' | 'invite' | 'spray' | 'delete' | null>(null);
   const [drawer, setDrawer] = useState<'playlist' | 'chat' | null>(null);
   const domainPage = useRef<HTMLElement>(null);
   const drawerId = useId();
@@ -231,7 +233,7 @@ function DomainPage({ id }: { id: number }) {
   const live = state?.rooms.find(room => room.active && room.domain?.id === id);
   const here = live?.onThisDevice ? live : null;
   const owner = domain?.ownerId === app.me?.id;
-  const canControl = !!here && here.hostId === app.me?.id;
+
   const recent = domain?.messages;
   const latestMsg = recent?.at(-1)?.id;
   const queueOpen = drawer === 'playlist';
@@ -317,6 +319,7 @@ function DomainPage({ id }: { id: number }) {
   const nameOf = (userId: number | null) => userId === app.me?.id ? app.me.displayName : state?.people.find(person => person.id === userId)?.name || '成员';
   const activeRoom = state?.rooms.find(room => room.active);
   const canPlay = !!state && (!activeRoom || !!here);
+  const playback = here?.playback;
 
   async function playInDomain(command: { type: 'playNow'; songId: string } | { type: 'jump'; key: string }, closeDrawer = false) {
     if (busy) return;
@@ -352,9 +355,11 @@ function DomainPage({ id }: { id: number }) {
       <DomainSongDrop onDrop={addSong} onPlay={key => void playInDomain({ type: 'jump', key }, true)} onLift={setLiftingRecord} />
       <div className="domain-turntable">
         <div className="domain-deck-space">
-          <DomainTurntable track={track} transport={canControl && here?.playback && <button type="button" className="ib"
-            aria-label={here.playback.playing ? '暂停域播放' : '开始域播放'} title={here.playback.playing ? '暂停域播放' : '开始域播放'}
-            onClick={() => app.toggle()}><Icon n={here.playback.playing ? 'pause' : 'play'} s={18} /></button>} />
+          <DomainTurntable track={track} transport={here && playback && <button type="button" className="ib"
+            aria-label={playback.playing ? '暂停域播放' : '开始域播放'} title={playback.playing ? '暂停域播放' : '开始域播放'}
+            disabled={busy} onClick={() => void doAction(() => socialAction({
+              action: 'roomPlayback', roomId: here.id, songId: playback.songId, playing: !playback.playing,
+            }))}><Icon n={playback.playing ? 'pause' : 'play'} s={18} /></button>} />
         </div>
         <div className="domain-deck-caption">
           <div className="domain-track">
@@ -457,8 +462,8 @@ function DomainPage({ id }: { id: number }) {
                   await write({ action: 'share', songId: song.id });
                   changeDrawer('chat');
                 })}><Icon n="send" s={17} /></button>
-                {(owner || canControl || addedBy === app.me?.id) && <button type="button" className="ib" disabled={busy} aria-label={`从域播放列表移除 ${song.name}`} title="从域播放列表移除"
-                  onClick={() => void doAction(() => write({ action:'remove', entryKey:key }))}><Icon n="x" s={16} /></button>}
+                <button type="button" className="ib" disabled={busy} aria-label={`从域播放列表移除 ${song.name}`} title="从域播放列表移除"
+                  onClick={() => void doAction(() => write({ action:'remove', entryKey:key }))}><Icon n="x" s={16} /></button>
               </li>)}</ul>
             </div>}
         </section>
@@ -473,11 +478,11 @@ function DomainPage({ id }: { id: number }) {
         }
       }} />}
       {panel === 'members' && <Sheet title="域成员" onClose={() => setPanel(null)}>
-        {owner && <div className="domain-sheet-actions"><button type="button" className="btn sm" onClick={() => {
+        <div className="domain-sheet-actions"><button type="button" className="btn sm" onClick={() => {
           setFriendQuery(''); setPanel('invite');
         }}><Icon n="plus" s={16} />邀请好友</button>
           {!!domain.pendingIds.length && <small className="sub">{domain.pendingIds.length} 个待接受</small>}
-        </div>}
+        </div>
         <ul className="domain-people domain-scroll">{domain.memberIds.map(userId => {
           const person = state?.people.find(person => person.id === userId);
           return <li key={userId}><Link className="share-recipient" href={`/people/${userId}`}>
@@ -488,11 +493,25 @@ function DomainPage({ id }: { id: number }) {
             <Icon n="forward" s={16} />
           </Link></li>;
         })}</ul>
-        {!owner && <button type="button" className="link" disabled={busy} onClick={() => void doAction(async () => {
-          await write({ action:'leave' }); dispatchEvent(new Event('nt:social-refresh')); router.replace(domainListHref);
-        })}>退出域</button>}
+        <div className="domain-member-actions">
+          {domain.memberIds.length > 1 && <button type="button" className="link" disabled={busy} onClick={() => void doAction(async () => {
+            await write({ action:'leave' }); dispatchEvent(new Event('nt:social-refresh')); router.replace(domainListHref);
+          })}>退出域</button>}
+          {owner && <button type="button" className="link domain-delete-link" disabled={busy} onClick={() => setPanel('delete')}>删除域</button>}
+        </div>
       </Sheet>}
-      {panel === 'invite' && owner && <Sheet title="邀请好友" onClose={() => setPanel('members')}>
+      {panel === 'delete' && owner && <Sheet title="删除域？" onClose={() => { if (!busy) setPanel('members'); }}>
+        <p>删除「{domain.name}」会一并删除共同播放列表、聊天记录和横条上的喷漆。</p>
+        <div className="domain-member-actions">
+          <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setPanel('members')}>取消</button>
+          <button type="button" className="btn sm" disabled={busy} onClick={() => void doAction(async () => {
+            await write({ action: 'delete' });
+            dispatchEvent(new Event('nt:social-refresh'));
+            router.replace(domainListHref);
+          })}>删除域</button>
+        </div>
+      </Sheet>}
+      {panel === 'invite' && <Sheet title="邀请好友" onClose={() => setPanel('members')}>
         <label className="chat-song-search"><Icon n="search" s={16} />
           <input type="search" aria-label="搜索好友" placeholder="搜索昵称或用户名" value={friendQuery} onChange={event => setFriendQuery(event.target.value)} />
         </label>

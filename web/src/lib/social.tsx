@@ -125,14 +125,16 @@ function SocialSession({ userId, children }: { userId: number; children: ReactNo
       const snapshot = latest.current;
       if (!snapshot) return false;
       const room = snapshot.rooms.find(item => item.active && item.onThisDevice);
-      if (room?.group && room.hostId !== userId) {
+      if (room?.group && (room.domain || room.hostId !== userId)) {
         const song = room.queue?.entries[room.queue.index]?.song;
         if (playing !== false && room.playback?.playing && song && !player.current.playbackRunning()) {
           player.current.followPlayback(song, roomPosition(room, snapshot.serverTime, receivedAt.current), true);
-        } else {
-          player.current.toast('只有房主可以控制播放');
+          return true;
         }
-        return true;
+        if (!room.domain) {
+          player.current.toast('只有房主可以控制播放');
+          return true;
+        }
       }
       if (!room?.playback || room.playback.songId !== player.current.current?.id) return false;
       action({ action: 'roomPlayback', roomId: room.id, songId: room.playback.songId, playing })

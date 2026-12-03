@@ -2,7 +2,7 @@ import { catalogId, catalogSong } from '@/server/catalog';
 import { userRoute } from '@/server/guard';
 import { body, fail, numericId, str } from '@/server/http';
 import { notifyListeningUsers } from '@/server/listening-events';
-import { addDomainSong, answerDomainInvite, createDomain, domainAudience, inviteDomainMember, leaveDomain, listDomains, readDomain, readDomainMessages, removeDomainSong, requireDomain, sendDomainMessage, sprayDomain } from '@/server/listening-domains';
+import { addDomainSong, answerDomainInvite, createDomain, deleteDomain, domainAudience, inviteDomainMember, leaveDomain, listDomains, readDomain, readDomainMessages, removeDomainSong, requireDomain, sendDomainMessage, sprayDomain } from '@/server/listening-domains';
 
 const options = { bucket: 'domains' };
 
@@ -27,10 +27,12 @@ export const POST = userRoute(async (req, _ctx, user, sessionId) => {
   const domain = id(value.domainId);
   let added: boolean | undefined;
   let stroke: ReturnType<typeof sprayDomain> | undefined;
+  let audience: number[] | undefined;
   switch (value.action) {
     case 'invite': inviteDomainMember(domain, user.id, id(value.peerId)); break;
     case 'accept': case 'decline': answerDomainInvite(domain, user.id, value.action === 'accept'); break;
     case 'leave': leaveDomain({ userId: user.id, sessionId }, domain); break;
+    case 'delete': audience = deleteDomain(domain, user.id); break;
     case 'spray': stroke = sprayDomain(domain, user.id, value.color, value.points, value.brush); break;
     case 'message': sendDomainMessage(domain, user.id, str(value.text, 1, 1000, '消息')); break;
     case 'share': case 'add': {
@@ -46,6 +48,6 @@ export const POST = userRoute(async (req, _ctx, user, sessionId) => {
       break;
     default: throw fail(400, '未知操作');
   }
-  notifyListeningUsers(domainAudience(domain).filter(id => id !== user.id));
+  notifyListeningUsers((audience ?? domainAudience(domain)).filter(id => id !== user.id));
   return { ok: true, added, stroke };
 }, options);
