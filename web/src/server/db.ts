@@ -1,3 +1,4 @@
+import { migrateDomainQueues } from './domain-queue-storage';
 import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR, dir } from './config';
@@ -356,6 +357,7 @@ function open() {
     if (!columns.some(column => column.name === 'transport_version')) {
       db.exec('ALTER TABLE listening_rooms ADD COLUMN transport_version INTEGER NOT NULL DEFAULT 0');
     }
+    migrateDomainQueues(db);
     if (!columns.some(column => column.name === 'host_session_id')) {
       db.exec('ALTER TABLE listening_rooms ADD COLUMN host_session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE');
       db.exec('ALTER TABLE listening_rooms ADD COLUMN guest_session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE');

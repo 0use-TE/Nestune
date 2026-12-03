@@ -40,7 +40,10 @@ export const POST = userRoute(async (req, _ctx, user, sessionId) => {
       else added = addDomainSong(domain, user.id, song);
       break;
     }
-    case 'remove': removeDomainSong(domain, user.id, catalogId(value.songId)); break;
+    case 'remove':
+      if (value.entryKey !== undefined) removeDomainSong(domain, user.id, undefined, str(value.entryKey, 1, 64, '队列位置'));
+      else removeDomainSong(domain, user.id, catalogId(value.songId));
+      break;
     default: throw fail(400, '未知操作');
   }
   notifyListeningUsers(domainAudience(domain).filter(id => id !== user.id));

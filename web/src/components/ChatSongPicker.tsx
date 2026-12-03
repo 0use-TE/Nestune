@@ -79,5 +79,5 @@ export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purp
       </div>
     </>;
   if (embedded) return <div className="domain-add-songs">{content}</div>;
-  return <Sheet className="chat-song-sheet" title={adding ? '添加到域歌单' : '分享歌曲'} onClose={onClose}>{content}</Sheet>;
+  return <Sheet className="chat-song-sheet" title={adding ? '添加到域播放列表' : '分享歌曲'} onClose={onClose}>{content}</Sheet>;
 }

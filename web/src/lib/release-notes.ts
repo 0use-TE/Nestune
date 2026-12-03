@@ -8,6 +8,16 @@ export type ReleaseNote = {
 };
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.2.39',
+    date: '2026 年 12 月 3 日',
+    title: '域播放列表合并，成员都能切歌',
+    summary: '左侧域播放列表和播放器里的共同队列现在是同一份列表，所有成员退出后仍会保留。',
+    sections: [
+      { title: '共同播放列表', paragraphs: ['旧域歌单里的歌曲已迁入域播放列表。加歌、移除会反映到共同队列。'] },
+      { title: '成员可以切歌', paragraphs: ['域成员都可以点歌或把唱片拖上唱盘来切歌。还没加入一起听时，点歌会先加入，再开始播放。'] },
+    ],
+  },
+  {
     version: '1.2.38',
     date: '2026 年 11 月 30 日',
     title: '域房间换上木质唱片机',

@@ -44,7 +44,8 @@ export type DomainSummary = {
 export type DomainMessage = Omit<Message, 'senderId'> & { senderId: number | null };
 export type DomainDetail = DomainSummary & {
   memberIds: number[]; pendingIds: number[];
-  songs: { song: Song; addedBy: number | null }[];
+  currentQueueKey: string | null;
+  songs: { key: string; song: Song; addedBy: number | null }[];
   messages: DomainMessage[];
   hasEarlier: boolean;
 };

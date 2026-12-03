@@ -281,7 +281,7 @@ function DomainPage({ id }: { id: number }) {
     if (busy || savedIds.has(songId)) return;
     void doAction(async () => {
       const result = await write({ action: 'add', songId });
-      app.toast(result.added ? '已添加到域歌单' : '域歌单里已经有这首歌了');
+      app.toast(result.added ? '已添加到域播放列表' : '域播放列表里已经有这首歌了');
     });
   }
 
@@ -315,31 +315,21 @@ function DomainPage({ id }: { id: number }) {
   const playlist = domain?.songs.filter(({ song }) => !songFilter || [song.name, ...song.artists.map(artist => artist.name)].some(value => value.toLocaleLowerCase().includes(songFilter))) ?? [];
   const savedIds = new Set(domain?.songs.map(({ song }) => song.id));
   const nameOf = (userId: number | null) => userId === app.me?.id ? app.me.displayName : state?.people.find(person => person.id === userId)?.name || '成员';
-  const activeRoom = state?.rooms.find(room => room.active && room.onThisDevice);
-  const canPlay = !!state && (!activeRoom || canControl);
+  const activeRoom = state?.rooms.find(room => room.active);
+  const canPlay = !!state && (!activeRoom || !!here);
 
-  async function playSong(songId: string, song?: Song) {
-    if (!canPlay || busy) return;
-    await doAction(async () => {
-      if (canControl && here) {
-        await socialAction({ action: 'roomQueue', roomId: here.id, command: { type: 'playNow', songId } });
-      } else {
-        app.playNow(song ?? (await api<{ song: Song }>('/api/songs/' + encodeURIComponent(songId))).song);
-      }
-    });
-  }
-  function dropRecord(songId: string) {
+  async function playInDomain(command: { type: 'playNow'; songId: string } | { type: 'jump'; key: string }, closeDrawer = false) {
     if (busy) return;
-    if (live ? !canControl : !!activeRoom || !!domain?.listeners) {
-      app.toast(activeRoom && !live ? '请先退出当前的一起听' : '由房主换唱片');
+    if (!canPlay) {
+      app.toast(live && !here ? '请在参加同步的设备上切歌' : '请先退出当前的一起听');
       return;
     }
-    void doAction(async () => {
+    await doAction(async () => {
       const started = here ? null : await socialAction({ action: 'joinDomain', domainId: id });
       const room = here ?? started?.rooms.find(room => room.active && room.onThisDevice && room.domain?.id === id);
-      if (!room || room.hostId !== app.me?.id) throw new Error('由房主换唱片');
-      await socialAction({ action: 'roomQueue', roomId: room.id, command: { type: 'playNow', songId } });
-      changeDrawer(null);
+      if (!room) throw new Error('未能加入域播放');
+      await socialAction({ action: 'roomQueue', roomId: room.id, command });
+      if (closeDrawer) changeDrawer(null);
     });
   }
 
@@ -359,7 +349,7 @@ function DomainPage({ id }: { id: number }) {
     {error && <p role="alert" className="err">{error}</p>}
     {!domain && !error && <Loading />}
     {domain && <div className="domain-studio" data-lifting-record={liftingRecord || undefined}>
-      <DomainSongDrop onDrop={addSong} onPlay={dropRecord} onLift={setLiftingRecord} />
+      <DomainSongDrop onDrop={addSong} onPlay={key => void playInDomain({ type: 'jump', key }, true)} onLift={setLiftingRecord} />
       <div className="domain-turntable">
         <div className="domain-deck-space">
           <DomainTurntable track={track} transport={canControl && here?.playback && <button type="button" className="ib"
@@ -371,7 +361,7 @@ function DomainPage({ id }: { id: number }) {
             <h3 className="t1">{track?.name ?? '唱片还没放上'}</h3>
             <div className="domain-track-details">
               {track?.artist && <small className="t1 sub">{track.artist}</small>}
-              <small className="sub domain-listeners">{domain.listeners ? `${domain.listeners} 人在听` : '暂无人在听'}{here && canControl && ' · 你控制播放'}</small>
+              <small className="sub domain-listeners">{domain.listeners ? `${domain.listeners} 人在听` : '暂无人在听'}</small>
             </div>
           </div>
           <div className="domain-stage-controls">
@@ -411,12 +401,12 @@ function DomainPage({ id }: { id: number }) {
                 {song ? <CanvasSource source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover }}>
                   <div className="chat-song-card domain-song-card">
                   <button type="button" className="chat-song-row" aria-label={`播放 ${song.name}`} disabled={busy || !canPlay}
-                    title={canPlay ? '播放' : here ? '同步播放由房主控制' : '正在其他房间同步播放'} onClick={() => void playSong(song.id)}>
+                    title={canPlay ? '一起播放' : '请先退出当前的一起听'} onClick={() => void playInDomain({ type: 'playNow', songId: song.id })}>
                     <Cover src={song.cover} seed={song.id} />
                     <span className="chat-song-text"><b className="t1">{song.name}</b><small className="t1">{song.artist}</small></span>
                     <Icon n="play" s={15} />
                   </button>
-                  <button className="ib" data-no-music-drag aria-label={saved ? '已添加到域歌单' : '添加到域歌单'} title={saved ? '已添加到域歌单' : '添加到域歌单'} disabled={busy || saved} onClick={() => addSong(song.id)}><Icon n={saved ? 'check' : 'plus'} s={17} /></button>
+                  <button className="ib" data-no-music-drag aria-label={saved ? '已添加到域播放列表' : '添加到域播放列表'} title={saved ? '已添加到域播放列表' : '添加到域播放列表'} disabled={busy || saved} onClick={() => addSong(song.id)}><Icon n={saved ? 'check' : 'plus'} s={17} /></button>
                 </div></CanvasSource> : <p className={`social-message ${mine ? 'mine' : ''}`}>{message.text}</p>}
               </div>;
             })}
@@ -442,36 +432,33 @@ function DomainPage({ id }: { id: number }) {
           </div>
           <DomainDrawerCue open={queueOpen} type="playlist" />
         </DomainDrawerHandle>
-        <section id={drawerId + '-queue'} className="domain-queue-panel" inert={!queueOpen} aria-hidden={!queueOpen} aria-label="域歌单">
+        <section id={drawerId + '-queue'} className="domain-queue-panel" inert={!queueOpen} aria-hidden={!queueOpen} aria-label="域播放列表">
           <header className="domain-queue-heading" data-domain-song-target>
-            <div><h3>域歌单</h3><small className="sub">{domain.songs.length} 首</small></div>
+            <div><h3>域播放列表</h3><small className="sub">{domain.songs.length} 首</small></div>
             <button type="button" className="ib" title="添加歌曲" aria-label={picker === 'domain-add' ? '收起添加歌曲' : '添加歌曲'}
               aria-expanded={picker === 'domain-add'} onClick={() => setPicker(picker === 'domain-add' ? null : 'domain-add')}><Icon n={picker === 'domain-add' ? 'x' : 'plus'} s={19} /></button>
-            {canControl && <button type="button" className="ib" aria-label="播放域歌单" title="播放域歌单" disabled={busy || !domain.songs.length} onClick={() => void doAction(async () => {
-              await socialAction({ action:'roomQueue', roomId:here!.id, command:{ type:'replace', songIds:domain.songs.map(({song}) => song.id), index:0 } });
-            })}><Icon n="play" s={17} /></button>}
           </header>
           {picker === 'domain-add' ? <ChatSongPicker embedded savedIds={savedIds} current={app.current} busy={busy} purpose={picker} onShare={chooseSong} onClose={() => setPicker(null)} /> :
             <div className="domain-queue-tracklist" data-domain-song-target>
               {(songQuery || domain.songs.length > 6) && <label className="chat-song-search"><Icon n="search" s={16} />
-                <input type="search" aria-label="搜索域歌单" placeholder="搜索歌名或歌手" value={songQuery} onChange={event => setSongQuery(event.target.value)} />
+                <input type="search" aria-label="搜索域播放列表" placeholder="搜索歌名或歌手" value={songQuery} onChange={event => setSongQuery(event.target.value)} />
               </label>}
               {!!domain.songs.length && !playlist.length && <p className="sub domain-empty">没有找到歌曲</p>}
-              {!domain.songs.length && <p className="sub domain-empty">域歌单还没有歌曲</p>}
-              <ul className="domain-song-list domain-scroll">{playlist.map(({ song, addedBy }) => <li key={song.id}>
-                <CanvasSource domainPlayback className="domain-track-source" source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover }}>
-                  <div className="domain-queue-disc"><Vinyl song={song} spinning={track?.id === song.id && track.playing} /></div>
+              {!domain.songs.length && <p className="sub domain-empty">域播放列表还没有歌曲</p>}
+              <ul className="domain-song-list domain-scroll">{playlist.map(({ key, song, addedBy }) => <li key={key} data-current={domain.currentQueueKey === key || undefined}>
+                <CanvasSource domainEntryKey={key} className="domain-track-source" source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover }}>
+                  <div className="domain-queue-disc"><Vinyl song={song} spinning={domain.currentQueueKey === key && track?.playing} /></div>
                   <span className="domain-row-info"><b className="t1">{song.name}</b><small className="sub t1">{song.artists.map(artist => artist.name).join(' / ')} · {nameOf(addedBy)} 添加</small></span>
                 </CanvasSource>
-                <button type="button" className="ib" aria-label={`播放 ${song.name}`} title="播放" disabled={busy || !canPlay}
-                  onClick={() => void playSong(song.id, song)}><Icon n="play" s={17} /></button>
+                <button type="button" className="ib" aria-label={`播放 ${song.name}`} aria-current={domain.currentQueueKey === key || undefined} title="播放" disabled={busy || !canPlay}
+                  onClick={() => void playInDomain({ type: 'jump', key })}><Icon n="play" s={17} /></button>
                 <button type="button" className="ib" aria-label={`分享到域群聊 ${song.name}`} title="分享到域群聊" disabled={busy} onClick={() => void doAction(async () => {
                   followBottom.current = true;
                   await write({ action: 'share', songId: song.id });
                   changeDrawer('chat');
                 })}><Icon n="send" s={17} /></button>
-                {(owner || addedBy === app.me?.id) && <button type="button" className="ib" disabled={busy} aria-label={`从域歌单移除 ${song.name}`} title="从域歌单移除"
-                  onClick={() => void doAction(() => write({ action:'remove', songId:song.id }))}><Icon n="x" s={16} /></button>}
+                {(owner || canControl || addedBy === app.me?.id) && <button type="button" className="ib" disabled={busy} aria-label={`从域播放列表移除 ${song.name}`} title="从域播放列表移除"
+                  onClick={() => void doAction(() => write({ action:'remove', entryKey:key }))}><Icon n="x" s={16} /></button>}
               </li>)}</ul>
             </div>}
         </section>
@@ -538,12 +525,12 @@ export function AddToDomain({ song, onClose }: { song: Song; onClose: () => void
     setBusy(true);
     try {
       const result = await writeDomain({ action:'add', domainId:id, songId:song.id });
-      app.toast(result.added ? '已添加到域歌单' : '域歌单里已经有这首歌了');
+      app.toast(result.added ? '已添加到域播放列表' : '域播放列表里已经有这首歌了');
       onClose();
     } catch (error) { app.toast(error instanceof Error ? error.message : '添加失败'); }
     finally { setBusy(false); }
   }
-  return <Sheet title="添加到域歌单" onClose={onClose}>
+  return <Sheet title="添加到域播放列表" onClose={onClose}>
     {error && <p role="alert" className="err">{error}</p>}
     {!data && !error && <Loading />}
     {list?.length === 0 && <Link href={domainListHref} className="link" onClick={() => { app.setNowOpen(false); onClose(); }}>先创建或加入一个域</Link>}

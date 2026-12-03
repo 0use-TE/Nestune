@@ -55,6 +55,7 @@ button.domain-row:hover,a.domain-row:hover{background:var(--soft)}
 .domain-latest{position:absolute;right:4px;bottom:calc(100% + 8px);box-shadow:var(--shadow-s)}
 .domain-chat .message-meta{margin:1px 3px 3px}
 .domain-song-list li{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+.domain-song-list li[data-current]{background:var(--soft);border-radius:9px}
 .domain-song-list .ib{flex:none;width:32px;height:32px}
 .domain-create{display:grid;gap:13px}
 .domain-create label{display:grid;gap:4px}

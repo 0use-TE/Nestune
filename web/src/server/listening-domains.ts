@@ -6,11 +6,11 @@ import type { Song } from '@/lib/types';
 import { isUploadSong } from '@/lib/upload-types';
 import { all, now, one, run } from './db';
 import { fail } from './http';
+import { DOMAIN_QUEUE_LIMIT } from './domain-queue-storage';
 import { canListenTogether, readSharedQueue } from './listening-queue';
 import { dropGroupDevice, groupMembers, hasListeningRoom, joinGroupDevice, roomTransaction, type Listener, type Room } from './listening-rooms';
 import { visibleUpload } from './uploads';
 
-const PLAYLIST_LIMIT = 500;
 type Domain = { id: number; name: string; owner_id: number | null };
 const liveRoom = (domain: number) => one<Room>('SELECT * FROM listening_rooms WHERE domain_id=? AND active=1', domain);
 const isMember = (domain: number, user: number) => !!one('SELECT 1 FROM listening_domain_members WHERE domain_id=? AND user_id=?', domain, user);
@@ -56,10 +56,35 @@ function publicSong(user: number, id: string) {
   return !isUploadSong(id) || visibleUpload(user, id)?.visibility === 'public';
 }
 
-function domainSongs(domain: number, user: number) {
-  return all<{ song: string; addedBy: number | null }>('SELECT song,added_by addedBy FROM listening_domain_songs WHERE domain_id=? ORDER BY id', domain)
-    .map(row => ({ ...row, song: JSON.parse(row.song) as Song }))
-    .filter(row => publicSong(user, row.song.id));
+function readDomainQueue(domain: number, user: number, room?: Room): SharedQueue {
+  if (room) {
+    const live = readSharedQueue(room);
+    if (live) return live;
+  }
+  const saved = one<{ queue_data: string | null }>('SELECT queue_data FROM listening_domains WHERE id=?', domain)?.queue_data;
+  const queue: SharedQueue = saved ? JSON.parse(saved) : { entries: [], index: -1, mode: 'off' };
+  const current = queue.entries[queue.index]?.key;
+  const entries = queue.entries.filter(({ song }) => publicSong(user, song.id));
+  return { ...queue, entries, index: entries.findIndex(entry => entry.key === current) };
+}
+
+function updateDomainQueue(domain: number, room: Room | undefined, state: ReturnType<typeof changeQueue>) {
+  const snapshot = JSON.stringify(state.queue);
+  if (!room) {
+    run('UPDATE listening_domains SET queue_data=? WHERE id=?', snapshot, domain);
+    return;
+  }
+  const selection = state.queue.entries[state.queue.index];
+  const previous = room.queue_data ? JSON.parse(room.queue_data) as SharedQueue : undefined;
+  const previousKey = previous?.entries[previous.index]?.key;
+  run(`UPDATE listening_rooms SET queue_data=?,song_id=?,position=?,playing=?,updated_at=?,transport_version=transport_version+1,
+    playback_version=playback_version+? WHERE id=?`, snapshot, selection?.song.id ?? null, state.position, Number(state.playing), now(),
+    Number(selection?.key !== previousKey), room.id);
+}
+
+function roomPosition(room?: Room) {
+  if (!room) return 0;
+  return Math.min(86400, room.position + (room.playing ? Math.max(0, now() - room.updated_at) / 1000 : 0));
 }
 
 export function readDomainMessages(domain: number, user: number, before = Number.MAX_SAFE_INTEGER) {
@@ -75,11 +100,14 @@ export function readDomainMessages(domain: number, user: number, before = Number
 
 export function readDomain(domain: number, user: number): DomainDetail {
   const row = requireDomain(domain, user);
+  const room = liveRoom(domain);
+  const queue = readDomainQueue(domain, user, room);
   return {
     ...summary(row),
     memberIds: all<{ user_id: number }>('SELECT user_id FROM listening_domain_members WHERE domain_id=? ORDER BY joined_at,user_id', domain).map(member => member.user_id),
     pendingIds: row.owner_id === user ? all<{ user_id: number }>('SELECT user_id FROM listening_domain_invites WHERE domain_id=?', domain).map(member => member.user_id) : [],
-    songs: domainSongs(domain, user),
+    currentQueueKey: room ? queue.entries[queue.index]?.key ?? null : null,
+    songs: queue.entries.map(({ key, song, addedBy }) => ({ key, song, addedBy: addedBy ?? null })),
     ...readDomainMessages(domain, user),
   };
 }
@@ -119,10 +147,10 @@ export function joinDomainPlayback(listener: Listener, domain: number) {
     if (hasListeningRoom(listener.userId)) throw fail(409, '请先退出当前的同步播放');
     const time = now();
     if (currentRoom && groupMembers(currentRoom.id).length >= LISTENING_ROOM_CAPACITY) throw fail(409, '域内同步播放人数已满');
-    const entries = currentRoom ? [] : domainSongs(domain, listener.userId).map(({ song }) => ({ key: randomUUID(), song }));
-    const seed: SharedQueue = { entries, index: entries.length ? 0 : -1, mode: 'off' };
+    const seed = currentRoom ? null : readDomainQueue(domain, listener.userId);
+    if (seed && seed.index < 0 && seed.entries.length) seed.index = 0;
     const room = currentRoom?.id ?? Number(run(`INSERT INTO listening_rooms(host_id,guest_id,active,updated_at,group_room,domain_id,queue_data,song_id,transport_version)
-      VALUES(?,?,1,?,1,?,?,?,1)`, listener.userId, listener.userId, time, domain, JSON.stringify(seed), entries[0]?.song.id ?? null).lastInsertRowid);
+      VALUES(?,?,1,?,1,?,?,?,1)`, listener.userId, listener.userId, time, domain, JSON.stringify(seed), seed?.entries[seed.index]?.song.id ?? null).lastInsertRowid);
     joinGroupDevice(room, listener, time);
     return room;
   });
@@ -163,26 +191,26 @@ export function sprayDomain(domain: number, user: number, color: unknown, points
 export function addDomainSong(domain: number, user: number, song: Song) {
   return roomTransaction(() => {
     requireDomain(domain, user);
-    if (!publicSong(user, song.id)) throw fail(403, '域歌单可以添加公开上传的歌曲');
+    if (!publicSong(user, song.id)) throw fail(403, '域播放列表可以添加公开上传的歌曲');
     if (song.access?.playable === false) throw fail(400, '这首歌曲暂时无法播放');
-    if (one('SELECT 1 FROM listening_domain_songs WHERE domain_id=? AND song_id=?', domain, song.id)) return false;
-    if (one<{ n: number }>('SELECT count(*) n FROM listening_domain_songs WHERE domain_id=?', domain)!.n >= PLAYLIST_LIMIT) throw fail(409, '域歌单最多 500 首歌曲');
-    run('INSERT INTO listening_domain_songs(domain_id,song_id,song,added_by) VALUES(?,?,?,?)', domain, song.id, JSON.stringify(song), user);
     const room = liveRoom(domain);
-    const queue = room && readSharedQueue(room);
-    if (room && queue && queue.entries.length < PLAYLIST_LIMIT && !queue.entries.some(entry => entry.song.id === song.id)) {
-      const time = now();
-      const position = Math.min(86400, room.position + (room.playing ? Math.max(0, time - room.updated_at) / 1000 : 0));
-      const changed = changeQueue(queue, { type: 'append', songId: song.id }, position, !!room.playing, [{ key: randomUUID(), song }]);
-      run('UPDATE listening_rooms SET queue_data=?,song_id=?,position=?,playing=?,updated_at=?,transport_version=transport_version+1 WHERE id=?',
-        JSON.stringify(changed.queue), changed.queue.entries[changed.queue.index]?.song.id ?? null, changed.position, Number(changed.playing), time, room.id);
-    }
+    const queue = readDomainQueue(domain, user, room);
+    if (queue.entries.some(entry => entry.song.id === song.id)) return false;
+    if (queue.entries.length >= DOMAIN_QUEUE_LIMIT) throw fail(409, '域播放列表最多 500 首歌曲');
+    updateDomainQueue(domain, room, changeQueue(queue, { type: 'append', songId: song.id },
+      roomPosition(room), !!room?.playing, [{ key: randomUUID(), song, addedBy: user }]));
     return true;
   });
 }
 
-export function removeDomainSong(domain: number, user: number, song: string) {
-  const { owner_id } = requireDomain(domain, user);
-  if (!run('DELETE FROM listening_domain_songs WHERE domain_id=? AND song_id=? AND (added_by=? OR ?)',
-    domain, song, user, Number(owner_id === user)).changes) throw fail(404, '找不到你可以移除的歌曲');
+export function removeDomainSong(domain: number, user: number, songId?: string, entryKey?: string) {
+  return roomTransaction(() => {
+    const { owner_id } = requireDomain(domain, user);
+    const room = liveRoom(domain);
+    const queue = readDomainQueue(domain, user, room);
+    const entry = queue.entries.find(item => (entryKey ? item.key === entryKey : item.song.id === songId) &&
+      (user === owner_id || user === room?.host_id || user === item.addedBy));
+    if (!entry) throw fail(404, '找不到你可以移除的歌曲');
+    updateDomainQueue(domain, room, changeQueue(queue, { type: 'remove', key: entry.key }, roomPosition(room), !!room?.playing));
+  });
 }

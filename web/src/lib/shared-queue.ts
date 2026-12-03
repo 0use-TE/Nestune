@@ -3,7 +3,7 @@ import { createShuffle, shuffleNext, shufflePrevious, type ShuffleState } from '
 
 export const PLAYBACK_MODES = ['off', 'all', 'one', 'shuffle'] as const;
 export type PlaybackMode = typeof PLAYBACK_MODES[number];
-export type SharedQueue = { entries: { key: string; song: Song }[]; index: number; mode: PlaybackMode; shuffle?: ShuffleState };
+export type SharedQueue = { entries: { key: string; song: Song; addedBy?: number | null }[]; index: number; mode: PlaybackMode; shuffle?: ShuffleState };
 export type QueueCommand =
   | { type: 'append' | 'insertNext' | 'playNow'; songId: string }
   | { type: 'appendMany'; songIds: string[] }
@@ -13,6 +13,12 @@ export type QueueCommand =
   | { type: 'clear' | 'prev' | 'mode' }
   | { type: 'next'; automatic?: boolean; version?: number }
   | { type: 'seek'; position: number };
+export function canEditSharedQueue(isGroup: boolean, isDomain: boolean, isHost: boolean, command: string) {
+  if (!isGroup || isHost) return true;
+  if (['append', 'appendMany', 'appendCanvas'].includes(command)) return true;
+  return isDomain && ['playNow', 'jump', 'next', 'prev'].includes(command);
+}
+
 export type QueueSeed = { ids: string[]; index: number; position: number; playing: boolean; mode: PlaybackMode; shuffle?: ShuffleState };
 
 /** Apply commands to the server's current queue, never an older client copy. */

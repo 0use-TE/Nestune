@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { Song } from '@/lib/types';
+import { DatabaseSync } from 'node:sqlite';
+import { migrateDomainQueues } from '@/server/domain-queue-storage';
 import { DOMAIN_SPRAY_COLORS, DOMAIN_SPRAY_LAYERS } from '@/lib/domain-spray';
 
 let directory: string;
@@ -110,4 +112,58 @@ it('keeps each domain surface private to members and retains the newest valid st
   expect(strokes[1].brush).toBe('fine');
   expect(domains.readDomain(domain, 2).spray).toEqual(strokes.slice(1));
   expect(domains.readDomain(other, 1).spray).toEqual([]);
+});
+
+
+it('lets a joined member switch songs and keeps host queue edits when the room ends', async () => {
+  const { editListeningQueue } = await import('@/server/listening-queue');
+  const domain = domains.createDomain(1, '共同播放列表');
+  domains.inviteDomainMember(domain, 1, 2);
+  domains.answerDomainInvite(domain, 2, true);
+  domains.addDomainSong(domain, 1, song('101'));
+  domains.addDomainSong(domain, 2, song('102'));
+  const room = domains.joinDomainPlayback(listener(1), domain);
+  domains.joinDomainPlayback(listener(2), domain);
+  const [first, second] = domains.readDomain(domain, 2).songs;
+  await expect(editListeningQueue(listener(3), room, { type: 'jump', key: second.key })).rejects.toThrow(/设备/);
+  await editListeningQueue(listener(2), room, { type: 'jump', key: second.key });
+  expect(social.socialState(listener(1)).rooms[0].playback).toMatchObject({ songId: '102', playing: true });
+  await editListeningQueue(listener(2), room, { type: 'prev' });
+  expect(domains.readDomain(domain, 1).currentQueueKey).toBe(first.key);
+  await editListeningQueue(listener(1), room, { type: 'remove', key: first.key });
+  expect(domains.readDomain(domain, 2).songs.map(({ key }) => key)).toEqual([second.key]);
+  social.leaveListening(listener(1), room);
+  social.leaveListening(listener(2), room);
+  const reopened = domains.joinDomainPlayback(listener(2), domain);
+  expect(reopened).not.toBe(room);
+  expect(social.socialState(listener(2)).rooms[0].queue?.entries.map(({ key }) => key)).toEqual([second.key]);
+  domains.removeDomainSong(domain, 2, undefined, second.key);
+  expect(social.socialState(listener(2)).rooms[0].queue?.entries).toEqual([]);
+});
+
+it('migrates the original domain songs and preserves an active room queue order and selection', () => {
+  const legacy = new DatabaseSync(':memory:');
+  try {
+    legacy.exec(`CREATE TABLE listening_domains(id INTEGER PRIMARY KEY);
+      CREATE TABLE listening_domain_songs(id INTEGER PRIMARY KEY, domain_id INTEGER, song_id TEXT, song TEXT, added_by INTEGER);
+      CREATE TABLE listening_rooms(id INTEGER PRIMARY KEY, domain_id INTEGER, active INTEGER, queue_data TEXT, transport_version INTEGER);
+      INSERT INTO listening_domains VALUES(1), (2);`);
+    const insert = legacy.prepare('INSERT INTO listening_domain_songs(domain_id,song_id,song,added_by) VALUES(?,?,?,?)');
+    insert.run(1, '101', JSON.stringify(song('101')), 7);
+    insert.run(1, '102', JSON.stringify(song('102')), 8);
+    insert.run(2, '901', JSON.stringify(song('901')), 9);
+    const live = { entries: [{ key: '103-live', song: song('103') }, { key: '102-live', song: song('102') }], index: 1, mode: 'all' };
+    legacy.prepare('INSERT INTO listening_rooms VALUES(1,1,1,?,7)').run(JSON.stringify(live));
+    migrateDomainQueues(legacy);
+    const before = legacy.prepare('SELECT queue_data FROM listening_domains WHERE id=1').get()!.queue_data;
+    expect(JSON.parse(String(before))).toMatchObject({
+      entries: [{ key: '103-live' }, { key: '102-live', addedBy: 8 }, { song: { id: '101' }, addedBy: 7 }],
+      index: 1,
+      mode: 'all',
+    });
+    expect(JSON.parse(String(legacy.prepare('SELECT queue_data FROM listening_domains WHERE id=2').get()!.queue_data)).entries[0]).toMatchObject({ song: { id: '901' }, addedBy: 9 });
+    expect(legacy.prepare('SELECT queue_data FROM listening_rooms WHERE id=1').get()!.queue_data).toBe(before);
+    migrateDomainQueues(legacy);
+    expect(legacy.prepare('SELECT queue_data FROM listening_domains WHERE id=1').get()!.queue_data).toBe(before);
+  } finally { legacy.close(); }
 });

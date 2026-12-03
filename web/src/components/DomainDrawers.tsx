@@ -20,7 +20,7 @@ export function DomainDrawerHandle({ open, direction, controls, onChange, childr
   }
 
   return <button type="button" className={left ? 'domain-queue-handle' : 'domain-chat-handle'}
-    aria-expanded={open} aria-controls={controls} aria-label={open ? (left ? '收起域歌单' : '收起域群聊') : (left ? '展开域歌单' : '展开域群聊')}
+    aria-expanded={open} aria-controls={controls} aria-label={open ? (left ? '收起域播放列表' : '收起域群聊') : (left ? '展开域播放列表' : '展开域群聊')}
     data-domain-song-target={left ? '' : undefined}
     onPointerDown={event => {
       if (!event.isPrimary || event.button !== 0) return;
@@ -51,10 +51,10 @@ export function DomainDrawerHandle({ open, direction, controls, onChange, childr
   </button>;
 }
 
-type SongDrag = { source: CanvasSource; domainPlayback?: boolean; pointer: number; x: number; y: number };
+type SongDrag = { source: CanvasSource; domainEntryKey?: string; pointer: number; x: number; y: number };
 
 export function DomainSongDrop({ onDrop, onPlay, onLift }: {
-  onDrop: (songId: string) => void; onPlay: (songId: string) => void; onLift: (lifting: boolean) => void;
+  onDrop: (songId: string) => void; onPlay: (entryKey: string) => void; onLift: (lifting: boolean) => void;
 }) {
   const [ghost, setGhost] = useState<SongDrag | null>(null);
   const [over, setOver] = useState(false);
@@ -66,7 +66,7 @@ export function DomainSongDrop({ onDrop, onPlay, onLift }: {
     const target = (x: number, y: number) => {
       const node = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-domain-song-target]');
       const playback = node?.dataset.domainSongTarget === 'play';
-      return playback === !!active.current?.domainPlayback ? node : undefined;
+      return playback === !!active.current?.domainEntryKey ? node : undefined;
     };
     let highlighted: HTMLElement | null = null;
     function highlight(node?: HTMLElement | null) {
@@ -86,7 +86,7 @@ export function DomainSongDrop({ onDrop, onPlay, onLift }: {
       const drag = (event as CustomEvent<SongDrag>).detail;
       if (!drag?.source.songId || drag.source.kind !== 'song') return;
       active.current = drag;
-      onLift(!!drag.domainPlayback);
+      onLift(!!drag.domainEntryKey);
       setGhost(drag);
       highlight(target(drag.x, drag.y));
     }
@@ -98,12 +98,13 @@ export function DomainSongDrop({ onDrop, onPlay, onLift }: {
     }
     function end(event: PointerEvent) {
       if (active.current?.pointer !== event.pointerId) return;
-      const { source, domainPlayback } = active.current;
+      const { source, domainEntryKey } = active.current;
       const accepted = event.type === 'pointerup' && target(event.clientX, event.clientY);
       clear();
       if (source.songId && accepted) {
         const { onDrop, onPlay } = handlers.current;
-        (domainPlayback ? onPlay : onDrop)(source.songId);
+        if (domainEntryKey) onPlay(domainEntryKey);
+        else onDrop(source.songId);
       }
     }
     function key(event: KeyboardEvent) { if (event.key === 'Escape' && active.current) clear(); }
@@ -130,11 +131,11 @@ export function DomainSongDrop({ onDrop, onPlay, onLift }: {
   if (!ghost) return null;
   return createPortal(<div className="friend-song-drag" aria-hidden="true">
     <div className="friend-song-ghost" style={{ left: ghost.x, top: ghost.y }}>
-      {ghost.domainPlayback ? <div className="domain-lift-disc"><Vinyl song={{ id: ghost.source.songId ?? '', name: ghost.source.name, cover: ghost.source.cover ?? null }} /></div> :
+      {ghost.domainEntryKey ? <div className="domain-lift-disc"><Vinyl song={{ id: ghost.source.songId ?? '', name: ghost.source.name, cover: ghost.source.cover ?? null }} /></div> :
         <Cover src={ghost.source.cover} seed={ghost.source.songId ?? ghost.source.name} />}
-      <span><b className="t1">{ghost.source.name}</b><small>{ghost.domainPlayback
+      <span><b className="t1">{ghost.source.name}</b><small>{ghost.domainEntryKey
         ? (over ? '松开，播放这张唱片' : '拖到唱盘上播放')
-        : (over ? '松开，加入域歌单' : '拖到左侧域歌单')}</small></span>
+        : (over ? '松开，加入域播放列表' : '拖到左侧域播放列表')}</small></span>
     </div>
   </div>, document.body);
 }

@@ -1,7 +1,7 @@
 import { isCanvasMusic } from '@/lib/canvas-types';
 import { takeCanvasItem } from './canvas';
 import { randomUUID } from 'node:crypto';
-import { changeQueue, PLAYBACK_MODES, type PlaybackMode, type QueueCommand, type SharedQueue } from '@/lib/shared-queue';
+import { canEditSharedQueue, changeQueue, PLAYBACK_MODES, type PlaybackMode, type QueueCommand, type SharedQueue } from '@/lib/shared-queue';
 import type { Song } from '@/lib/types';
 import { isUploadSong } from '@/lib/upload-types';
 import { catalogId } from './catalog';
@@ -114,7 +114,7 @@ export async function editListeningQueue(listener: Listener, id: number, value: 
   if (!room.queue_data) throw fail(409, '共同列表正在准备中');
   if (!value || typeof value !== 'object') throw fail(400, '列表操作无效');
   const raw = value as Record<string, unknown>;
-  if (room.group_room && room.host_id !== listener.userId && !['append', 'appendMany', 'appendCanvas'].includes(String(raw.type))) {
+  if (!canEditSharedQueue(!!room.group_room, !!room.domain_id, room.host_id === listener.userId, String(raw.type))) {
     throw fail(403, '只有房主可以控制播放，成员可将歌曲加入队列末尾');
   }
   let command: QueueCommand;
@@ -144,7 +144,7 @@ export async function editListeningQueue(listener: Listener, id: number, value: 
   }
   const commit = (additions: SharedQueue['entries']) => {
     const current = participating(listener, id);
-    if (current.group_room && current.host_id !== listener.userId && !['append', 'appendMany', 'appendCanvas'].includes(command.type)) throw fail(403, '只有房主可以控制播放');
+    if (!canEditSharedQueue(!!current.group_room, !!current.domain_id, current.host_id === listener.userId, command.type)) throw fail(403, '只有房主可以控制播放');
     if (additions.some(({ song }) => !canListenTogether(current, song.id))) throw fail(403, '歌曲的分享权限已改变');
     if (command.type === 'next' && command.automatic &&
       (current.host_id !== listener.userId || (current.group_room ? current.playback_version : current.transport_version) !== command.version)) return;
@@ -152,7 +152,10 @@ export async function editListeningQueue(listener: Listener, id: number, value: 
     if ((command.type === 'append' || command.type === 'appendMany' || command.type === 'appendCanvas' || command.type === 'insertNext' || command.type === 'playNow' && !queue.entries.some(entry => entry.song.id === command.songId)) && queue.entries.length + additions.length > 500) throw fail(400, '共同列表最多 500 首歌曲');
     const elapsed = current.playing ? Math.max(0, now() - current.updated_at) / 1000 : 0;
     let changed;
-    try { changed = changeQueue(queue, command, Math.min(86400, current.position + elapsed), !!current.playing, additions); }
+    try {
+      const entries = current.domain_id ? additions.map(entry => ({ ...entry, addedBy: listener.userId })) : additions;
+      changed = changeQueue(queue, command, Math.min(86400, current.position + elapsed), !!current.playing, entries);
+    }
     catch (e) { throw fail(409, e instanceof Error ? e.message : '列表已更新'); }
     const onlyAppended = ['append', 'appendMany', 'appendCanvas', 'insertNext'].includes(command.type) && queue.index >= 0;
     run(`UPDATE listening_rooms SET queue_data=?,song_id=?,position=?,playing=?,updated_at=?,transport_version=transport_version+1,

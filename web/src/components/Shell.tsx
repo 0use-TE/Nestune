@@ -270,7 +270,7 @@ function SongMenu({ onNewPlaylist, onDomainSong }: { onNewPlaylist: (s: Song) =>
           const label = artists.length === 1 ? '查看歌手' : `查看歌手 · ${artist.name}`;
           return <button key={artist.id} title={label} onClick={run(() => navigate(`/artist/${artist.id}`))}><Icon n="user" s={18} /><span className="t1">{label}</span></button>;
         })}
-        <button onClick={run(() => onDomainSong(s))}><Icon n="users" s={18} />添加到域歌单…</button>
+        <button onClick={run(() => onDomainSong(s))}><Icon n="users" s={18} />添加到域播放列表…</button>
         <hr /><div className="hd">添加到歌单</div>
         {app.playlists.map(p => <button key={p.id} onClick={() => addTo(p.id)}><Icon n="note" s={18} /><span className="t1">{p.name}</span></button>)}
         <button onClick={run(() => onNewPlaylist(s))}><Icon n="plus" s={18} />新建歌单…</button>

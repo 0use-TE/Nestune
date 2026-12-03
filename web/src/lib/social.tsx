@@ -1,4 +1,5 @@
 'use client';
+import { canEditSharedQueue } from './shared-queue';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { get, post } from './api';
@@ -227,7 +228,7 @@ function SocialSession({ userId, children }: { userId: number; children: ReactNo
       const current = latest.current?.rooms.find(room => room.active && room.onThisDevice);
       if (!current?.queue) { if (command.type === 'appendCanvas' || command.type === 'appendMany') throw new Error('共同列表正在准备中'); player.current.toast('共同列表正在准备中'); return; }
       if (command.type === 'next' && command.automatic && current.hostId !== userId) return;
-      if (current.group && current.hostId !== userId && !['append', 'appendMany', 'appendCanvas'].includes(command.type)) {
+      if (!canEditSharedQueue(!!current.group, !!current.domain, current.hostId === userId, command.type)) {
         player.current.toast('只有房主可以控制播放，你可以将歌曲加入队列');
         return;
       }
