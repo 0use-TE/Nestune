@@ -1,6 +1,6 @@
 'use client';
 import { Loading } from './Loading';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 import { isDeviceSong } from '@/lib/device-music';
 import type { Song } from '@/lib/types';
@@ -10,12 +10,13 @@ import { Sheet } from './Sheet';
 import { useApp } from '@/lib/app';
 import { personalPlaylistPath } from '@/lib/playlist-queue';
 import { CanvasSource } from './CanvasSource';
+import { CollectedSongPicker } from './CollectedSongPicker';
 
 export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purpose = 'friend', embedded = false }: {
   current: Song | null; busy: boolean; onShare: (id: string) => void; onClose: () => void; savedIds?: ReadonlySet<string>; embedded?: boolean; purpose?: 'friend' | 'domain-share' | 'domain-add';
 }) {
   const app = useApp();
-  const [tab, setTab] = useState<'current' | 'playlists' | 'search'>(current ? 'current' : 'playlists');
+  const [tab, setTab] = useState<'current' | 'playlists' | 'collections' | 'search'>(current ? 'current' : 'playlists');
   const [playlist, setPlaylist] = useState('favorites');
   const [playlistResult, setPlaylistResult] = useState<{ id: string; songs: Song[]; error?: string }>();
   const [query, setQuery] = useState('');
@@ -54,8 +55,21 @@ export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purp
   const adding = purpose === 'domain-add';
   const verb = adding ? '添加' : '分享';
 
+  function renderSong(song: Song): ReactNode {
+    const saved = adding && savedIds?.has(song.id);
+    const button = <button type="button" className="chat-song-row" key={song.id} aria-label={`${saved ? '已添加' : verb} ${song.name}`} disabled={busy || saved} onClick={() => onShare(song.id)}>
+      <Cover src={song.cover} seed={song.id} />
+      <span className="chat-song-text"><b className="t1">{song.name}</b><small className="t1">{song.artists.map(artist => artist.name).join(' / ')}</small></span>
+      <Icon n={saved ? 'check' : adding ? 'plus' : 'send'} s={16} />
+    </button>;
+    return (purpose === 'friend' || purpose === 'domain-add' && !saved) ? <CanvasSource key={song.id} source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover, previewSong: song }}>{button}</CanvasSource> : button;
+  }
+
+  const tabs = [
+    ['current', '当前歌曲'], ['playlists', '我的歌单'], ['collections', '收藏'], ['search', '搜索'],
+  ] as const;
   const content = <>
-      <nav className="chips chat-song-tabs" aria-label={adding ? "添加歌曲来源" : "分享歌曲来源"}>{([['current', '当前歌曲'], ['playlists', '我的歌单'], ['search', '搜索']] as const).map(([value, label]) => <button type="button" key={value} className={`chip ${tab === value ? 'on' : ''}`} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}</button>)}</nav>
+      <nav className="chips chat-song-tabs" aria-label={adding ? "添加歌曲来源" : "分享歌曲来源"}>{tabs.filter(([value]) => adding || value !== 'collections').map(([value, label]) => <button type="button" key={value} className={`chip ${tab === value ? 'on' : ''}`} aria-pressed={tab === value} onClick={() => setTab(value)}>{label}</button>)}</nav>
       {tab === 'search' && <label className="chat-song-search">
         <Icon n="search" s={16} />
         <input type="search" aria-label={adding ? "搜索要添加的歌曲" : "搜索要分享的歌曲"} placeholder="搜索歌曲或歌手" maxLength={100} value={query} onChange={e => setQuery(e.target.value)} />
@@ -67,15 +81,7 @@ export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purp
         {tab === 'search' && !keyword && <p className="sub">输入歌名或歌手</p>}
         {tab === 'search' && keyword && !songs.length && <p role="status" className="sub">{matches?.error || (matches ? '没有找到歌曲' : <Loading inline label="正在搜索歌曲" />)}</p>}
         {tab === 'playlists' && !songs.length && <p role="status" className="sub">{loadedPlaylist?.error || (loadedPlaylist ? '这个歌单还没有可分享的歌曲' : <Loading inline label="正在读取歌单" />)}</p>}
-        {songs.map(song => {
-          const saved = adding && savedIds?.has(song.id);
-          const button = <button type="button" className="chat-song-row" key={song.id} aria-label={`${saved ? '已添加' : verb} ${song.name}`} disabled={busy || saved} onClick={() => onShare(song.id)}>
-            <Cover src={song.cover} seed={song.id} />
-            <span className="chat-song-text"><b className="t1">{song.name}</b><small className="t1">{song.artists.map(artist => artist.name).join(' / ')}</small></span>
-            <Icon n={saved ? 'check' : adding ? 'plus' : 'send'} s={16} />
-          </button>;
-          return (purpose === 'friend' || purpose === 'domain-add' && !saved) ? <CanvasSource key={song.id} source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover, previewSong: song }}>{button}</CanvasSource> : button;
-        })}
+        {tab === 'collections' ? <CollectedSongPicker renderSong={renderSong} /> : songs.map(renderSong)}
       </div>
     </>;
   if (embedded) return <div className="domain-add-songs">{content}</div>;

@@ -241,6 +241,11 @@ body[data-friend-song-drag]{cursor:grabbing;user-select:none}
 .domain-add-songs .chat-song-tabs{gap:4px}
 .domain-add-songs .chat-song-tabs .chip{padding-inline:8px}
 .domain-add-songs .chat-song-results{min-height:0;max-height:none;flex:1}
+.chat-collection-group h4{font-size:12px;font-weight:650;margin:6px 0 4px;padding-inline:6px}
+.chat-collection-group+.chat-collection-group{margin-top:10px}
+.chat-collection-back{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:7px;width:100%;min-height:36px;padding:6px 4px;background:var(--surface);text-align:left}
+.chat-collection-back>svg{flex:none}
+.chat-collection-more{width:100%;padding:9px 4px}
 [data-domain-drop-over]:not(.domain-platter){outline:2px solid var(--sub);outline-offset:-3px;background:var(--soft)!important}
 .domain-track-source{display:flex;align-items:center;min-width:0;flex:1;gap:8px;cursor:grab;-webkit-touch-callout:none}
 .domain-lift-disc{width:42px;flex:none}

@@ -8,6 +8,13 @@ export type ReleaseNote = {
 };
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.2.41',
+    date: '2026 年 12 月 6 日',
+    title: '从收藏的专辑和歌单加歌到域',
+    summary: '打开域播放列表的加号，切到「收藏」，即可从收藏的专辑和歌单里选歌加入。',
+    sections: [],
+  },
+  {
     version: '1.2.40',
     date: '2026 年 12 月 4 日',
     title: '域成员权限统一',
