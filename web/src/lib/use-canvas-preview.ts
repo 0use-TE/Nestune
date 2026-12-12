@@ -59,6 +59,11 @@ export function useCanvasPreview() {
   useEffect(() => { if (session.current) session.current.audio.volume = app.volume; }, [app.volume]);
   useEffect(() => { if (app.sharedQueue) stop(); }, [app.sharedQueue, stop]);
   useEffect(() => { if (app.playing && session.current && !session.current.audio.paused) stop(); }, [app.playing, stop]);
+  useEffect(() => {
+    const cancel = () => cleanup(false);
+    window.addEventListener('nt:stop-preview', cancel);
+    return () => window.removeEventListener('nt:stop-preview', cancel);
+  }, [cleanup]);
   useEffect(() => { const hide = () => { if (document.hidden) stop(); }; document.addEventListener('visibilitychange', hide); return () => { document.removeEventListener('visibilitychange', hide); stop(); }; }, [stop]);
   return { active, play, stop };
 }

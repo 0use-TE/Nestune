@@ -1,6 +1,11 @@
 package net.ouse.nestune
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
+import androidx.core.content.ContextCompat
 import android.content.res.Configuration
 import android.app.DownloadManager
 import android.graphics.Color
@@ -38,6 +43,15 @@ class MainActivity : TauriActivity() {
     private var darkStatusBar: Boolean? = null
     private var statusBackdrop: View? = null
     private var statusInset = 0
+    // Keep listening in the background and during the first track's loading
+    // window, before a foreground media service exists.
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+                NativeMediaService.dispatch("pause", outputLost = true)
+        }
+    }
+    private var listeningForOutputLoss = false
 
     @Suppress("DEPRECATION")
     private fun syncStatusBar() {
@@ -89,6 +103,11 @@ class MainActivity : TauriActivity() {
         } else window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         syncStatusBar()
         NativeMediaService.webView = WeakReference(webView)
+        if (!listeningForOutputLoss) {
+            ContextCompat.registerReceiver(this, noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),
+                ContextCompat.RECEIVER_NOT_EXPORTED)
+            listeningForOutputLoss = true
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(webView, "NestuneNative", setOf(NestuneOrigin.URL)) { _, message, origin, mainFrame, reply ->
                 if (!mainFrame || !NestuneOrigin.allows(origin)) return@addWebMessageListener
@@ -175,6 +194,7 @@ class MainActivity : TauriActivity() {
     }
 
     override fun onDestroy() {
+        if (listeningForOutputLoss) unregisterReceiver(noisyReceiver)
         musicDownloads.close()
         if (!isChangingConfigurations) {
             LyricsOverlay.dispose()

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { parseLrc } from '@/lib/lyrics';
 import { parseWordLyrics } from '@/lib/karaoke';
 import type { LyricLine } from '@/lib/types';
-import { normalizeIsrc } from '@/lib/music-ids';
+import { normalizeIsrc, titleAliases } from '@/lib/music-ids';
 import { dir } from './config';
 import { fail, HttpError } from './http';
 import { accessFromPrivilege, type Access } from './quality';
@@ -124,6 +124,7 @@ export function songSummary(s: any, fallbackCover?: string | null, priv?: any) {
   return {
     id: String(s.id),
     name: String(s.name || ''),
+    titleAliases: titleAliases(s.tns, s.transNames, s.transName, s.alia, s.alias),
     isrc: normalizeIsrc(s.isrc) ?? normalizeIsrc(s.isrcCode),
     duration: Math.round((s.dt ?? s.duration ?? 0) / 1000),
     artists: (s.ar || s.artists || []).map((a: any) => ({ id: String(a.id), name: String(a.name || '') })),
@@ -206,8 +207,11 @@ export async function songs(ids: string[], timeout?: number): Promise<Song[]> {
 async function withAccess(list: Song[], timeout?: number): Promise<Song[]> {
   if (!list.length) return list;
   try {
-    const known = new Map((await songs(list.map(s => s.id), timeout)).map(s => [s.id, s.access]));
-    return list.map(s => ({ ...s, access: known.get(s.id) ?? s.access }));
+    const known = new Map((await songs(list.map(s => s.id), timeout)).map(s => [s.id, s]));
+    return list.map(s => {
+      const detail = known.get(s.id);
+      return { ...s, access: detail?.access ?? s.access, titleAliases: titleAliases(s.titleAliases, detail?.titleAliases) };
+    });
   } catch { return list; }
 }
 export const songMeta = async (id: string): Promise<Song> => {

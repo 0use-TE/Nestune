@@ -8,6 +8,16 @@ export type ReleaseNote = {
 };
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.2.42',
+    date: '2026 年 12 月 12 日',
+    title: '译名搜歌与耳机断开暂停',
+    summary: '搜「单相思」也能找到 Aimer 的《カタオモイ》。切歌时的进度显示和安卓起播缓冲也做了优化。',
+    sections: [
+      { title: '用熟悉的名字找歌', paragraphs: ['曲源提供的译名、别名也参与排序。搜到译名时，搜索结果会在原名旁显示它，域加歌和聊天分享也支持。'] },
+      { title: 'Android 客户端 1.2.12', paragraphs: ['在「关于 → 客户端更新」安装新版。蓝牙耳机断开或拔出有线耳机时，收到系统外放提醒后会自动暂停。一起听时只暂停本机，点播放即可跟上大家。'] },
+    ],
+  },
+  {
     version: '1.2.41',
     date: '2026 年 12 月 6 日',
     title: '从收藏的专辑和歌单加歌到域',

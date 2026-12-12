@@ -11,8 +11,18 @@ const variants = [
   /\bacoustic\b|不插电|不插電/iu,
 ];
 
+export function matchedTranslation(query: string, song: Song) {
+  const q = normalize(query), name = normalize(song.name);
+  if (!q || name.includes(q)) return;
+  return song.titleAliases?.find(value => {
+    const alias = normalize(value);
+    return alias && !name.includes(alias) && (q.includes(alias) || alias.includes(q));
+  });
+}
+
 function relevance(query: string, song: Song) {
-  const q = normalize(query), title = normalize(song.recordingTitle || song.name);
+  const q = normalize(query);
+  const titles = [song.recordingTitle || song.name, ...song.titleAliases ?? []].map(normalize).filter(Boolean);
   const artists = song.artists.map(a => normalize(a.name)).filter(Boolean);
   // Remove an explicitly requested artist before comparing the title; this also
   // handles queries without spaces. A credit in the title is never artist proof.
@@ -20,9 +30,9 @@ function relevance(query: string, song: Song) {
   for (const artist of [...artists].sort((a, b) => b.length - a.length)) {
     if (artist.length >= 2 && rest.includes(artist)) { rest = rest.replace(artist, ''); artistMatch = true; }
   }
-  let score = q === title ? 100 : title && (title.includes(q) || q.includes(title)) ? 62 : 0;
-  if (artistMatch) score = Math.max(score, rest === title || !rest ? 140 : title.includes(rest) ? 105 : 48);
-  const text = normalize(`${song.name} ${song.artists.map(a => a.name).join(' ')} ${song.album.name}`);
+  let score = titles.includes(q) ? 100 : titles.some(title => title.includes(q) || q.includes(title)) ? 62 : 0;
+  if (artistMatch) score = Math.max(score, titles.includes(rest) || !rest ? 140 : titles.some(title => title.includes(rest)) ? 105 : 48);
+  const text = normalize(`${song.name} ${titles.join(' ')} ${song.artists.map(a => a.name).join(' ')} ${song.album.name}`);
   const tokens = query.trim().split(/\s+/u).map(normalize).filter(Boolean);
   if (tokens.length) score = Math.max(score, 44 * tokens.filter(token => text.includes(token)).length / tokens.length);
 

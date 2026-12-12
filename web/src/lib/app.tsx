@@ -6,6 +6,7 @@ import type { Me, MusicPreference, MusicProvider, PlaylistLite, Song } from './t
 import { isOnlineId, musicSources, providerOf, sourceIds } from './music-ids';
 import { isCanvasMusic, type CanvasState, type CanvasTake } from './canvas-types';
 import { loadTint, seededTint } from './util';
+import { currentAudioState, lostDefaultOutput, waitForAudioLead } from './playback-start';
 import { playbackVolume } from './volume';
 import { PLAYBACK_MODES, type PlaybackMode, type QueueCommand, type QueueSeed, type SharedQueue } from './shared-queue';
 import { createShuffle, emptyShuffle, shuffleNext, shufflePrevious, type ShuffleState } from './shuffle';
@@ -109,6 +110,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const live = useRef({ queue, index, playbackMode, playing });
   live.current = { queue, index, playbackMode, playing };
   const autoplay = useRef(false);
+  const outputLost = useRef(false);
   const recorded = useRef(false);
   const preloaded = useRef(false);
   const pendingSeek = useRef(0);
@@ -234,8 +236,37 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     resetUserState(); setMe(null);
   }, [resetUserState]);
 
+  // Output loss is local. A room sync or a pending stream must not restart the
+  // speaker, and a single listener disconnecting must not pause the whole room.
+  const pauseForOutputLoss = useCallback(() => {
+    window.dispatchEvent(new Event('nt:stop-preview'));
+    if (!autoplay.current && audio.current?.paused && !personalQueue.current) return;
+    outputLost.current = true;
+    autoplay.current = false;
+    iosPendingResume.current = null;
+    audio.current?.pause();
+    setPlaying(false);
+    setLoading(false);
+  }, []);
+  useEffect(() => {
+    const devices = navigator.mediaDevices;
+    if (!devices?.enumerateDevices || 'NestuneNative' in window) return;
+    let previous: MediaDeviceInfo[] = [], revision = 0;
+    const update = async () => {
+      const token = ++revision;
+      const list = await devices.enumerateDevices().catch(() => null);
+      if (!list || token !== revision) return;
+      if (lostDefaultOutput(previous, list)) pauseForOutputLoss();
+      previous = list;
+    };
+    void update();
+    devices.addEventListener('devicechange', update);
+    return () => { revision++; devices.removeEventListener('devicechange', update); };
+  }, [pauseForOutputLoss]);
+
   /* ----- audio element ----- */
   const go = useCallback((n: number, state?: ShuffleState, fromEnded = false) => {
+    if (!fromEnded) outputLost.current = false;
     const song = live.current.queue[n];
     if (!song) return;
     shuffle.current = state ?? createShuffle(live.current.queue, n, shuffle.current);
@@ -265,6 +296,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [streamFor]);
 
   const next = useCallback((fromEnded = false) => {
+    if (fromEnded && outputLost.current) return;
     if (roomQueueHandler.current) { roomQueueHandler.current({ type: 'next', automatic: fromEnded }); return; }
     const { queue: q, index: i, playbackMode: mode } = live.current;
     if (!q.length) return;
@@ -297,6 +329,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         try { session.type = 'playback'; } catch { /* Optional WebKit API. */ }
       }
     }
+    const active = () => currentAudioState(a, audioSong.current, live.current.queue[live.current.index]?.id);
     const dur = () => (Number.isFinite(a.duration) && a.duration > 0 ? a.duration : (live.current.queue[live.current.index]?.duration ?? 0));
     const audible = () => !a.paused && !a.ended && !a.error && a.readyState >= 2 && session?.state !== 'interrupted';
     let lastSaved = 0;
@@ -338,6 +371,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!playing) saveProgress(true);
     };
     const onTime = () => {
+      if (!active()) return;
       setClock(a.currentTime, dur());
       if (ios.current) {
         if (iosPendingResume.current && iosPendingResume.current === audioSong.current && a.currentTime > .1 && audible() && !a.seeking) {
@@ -356,6 +390,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const onPlaying = () => {
+      if (outputLost.current) { a.pause(); return; }
+      if (!active()?.playing) return;
       setClock(a.currentTime, dur());
       if (ios.current) {
         if (iosPendingResume.current && iosPendingResume.current === audioSong.current) return;
@@ -370,39 +406,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const onMeta = () => {
+      if (!active()) return;
       const duration = dur();
       const point = iosPoint.current;
       const recovered = ios.current && point && point.id === audioSong.current && a.currentTime <= .1 ? point.position : 0;
       const position = pendingSeek.current || recovered;
-      if (position > 0 && position < duration) a.currentTime = position;
+      if (position > 0 && position < duration && Math.abs(position - a.currentTime) > .1) a.currentTime = position;
       pendingSeek.current = 0;
       setClock(a.currentTime, duration);
       if (ios.current) updateIosMediaState(a, audible() && !iosPendingResume.current, duration);
     };
     const onErr = () => {
-      if (!a.getAttribute('src')) return;
+      if (!a.getAttribute('src') || !a.error || outputLost.current) return;
       setLoading(false); setPlaying(false);
       if (ios.current) updateIosMediaState(a, false, dur());
       failures.current++;
       setError(e => e || '这首歌暂时无法播放');
       if (ios.current && iosPendingResume.current === audioSong.current && (a.error?.code === 1 || a.error?.code === 2)) return;
       const { queue: q } = live.current;
-      if (failures.current < Math.min(3, q.length) && q.length > 1) setTimeout(() => next(true), 800);
+      const failed = a.error;
+      if (failures.current < Math.min(3, q.length) && q.length > 1) setTimeout(() => {
+        if (a.error === failed && audioSong.current && !outputLost.current) next(true);
+      }, 800);
     };
     a.addEventListener('timeupdate', onTime);
     a.addEventListener('playing', onPlaying);
     a.addEventListener('pause', () => {
+      if (!a.paused || !active()) return;
       setClock(a.currentTime, dur());
       if (!a.ended) setPlaying(false);
       if (ios.current) { saveProgress(true); updateIosMediaState(a, false, dur()); }
     });
     a.addEventListener('waiting', () => {
+      if (a.paused || !active() || outputLost.current) return;
       setClock(a.currentTime, dur()); setLoading(true);
       if (ios.current) updateIosMediaState(a, false, dur());
     });
     a.addEventListener('canplay', () => setLoading(false));
     a.addEventListener('loadedmetadata', onMeta);
     a.addEventListener('ended', () => {
+      if (!a.ended || !active() || outputLost.current) return;
       if (ios.current) { iosPendingResume.current = null; updateIosMediaState(a, false, dur()); }
       if (roomQueueHandler.current) { next(true); return; }
       if (followingRoom.current) { setPlaying(false); return; }
@@ -439,16 +482,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!alreadyStarted) {
       iosPendingResume.current = null; audioSong.current = null;
       if (ios.current) iosPoint.current = { id: current.id, position: pendingSeek.current };
-      recorded.current = false; preloaded.current = false; setLoading(autoplay.current);
-      setClock(ios.current ? pendingSeek.current : 0, current.duration);
+      recorded.current = false; preloaded.current = false;
+      setPlaying(false); setLoading(autoplay.current && !outputLost.current);
+      // Detach the old resource before its queued pause/timeupdate can publish
+      // the previous track's position under the new title.
+      a.pause(); a.removeAttribute('src'); a.load();
+      setClock(pendingSeek.current, current.duration);
     }
     setAudioInfo(null);
     if (isDeviceSong(current.id)) {
       let live = true;
       let source: string | undefined;
-      const shouldPlay = autoplay.current;
-      a.pause();
-      a.removeAttribute('src');
       getFile(current.id).then(file => {
         if (!live) return;
         if (!file.size) throw Error('此音乐文件为空');
@@ -456,7 +500,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         audioSong.current = current.id;
         a.src = source;
         setAudioInfo({ source: 'device' });
-        if (shouldPlay) return a.play();
+        if (autoplay.current && !outputLost.current) return a.play();
       }).catch(error => {
         if (live) {
           setLoading(false);
@@ -470,8 +514,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const { params, url } = streamFor(sid);
     const streamUrl = alreadyStarted ? handoff.url : url;
     const controller = new AbortController();
-    const shouldPlay = autoplay.current;
-    if (!alreadyStarted) { a.pause(); a.removeAttribute('src'); }
     fetch(streamUrl, { headers: { Range: 'bytes=0-0' }, signal: controller.signal }).then(async r => {
       if (!r.ok) { const j = await r.json().catch(() => ({})); throw Error(j.error || '无法加载歌曲'); }
       await r.body?.cancel();
@@ -493,8 +535,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (alreadyStarted) return;
       audioSong.current = sid;
       a.src = `/api/songs/${sid}/stream?${params}`;
-      if (shouldPlay) a.play().catch(() => { setLoading(false); setPlaying(false); });
-      else setPlaying(false);
+      if (autoplay.current && 'NestuneNative' in window && !personalQueue.current) {
+        await waitForAudioLead(a, controller.signal);
+      }
+      if (controller.signal.aborted || a.error || !autoplay.current || outputLost.current) return;
+      if (a.paused) a.play().catch(() => {
+        if (!controller.signal.aborted) { setLoading(false); setPlaying(false); }
+      });
     }).catch(e => { if (!controller.signal.aborted && !alreadyStarted) { setError(e.message || '无法加载歌曲'); setLoading(false); setPlaying(false); } });
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -506,6 +553,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     loadTint(current?.cover, current?.id ?? '0').then(t => { if (live) { setTint(t); const r = document.documentElement.style; r.setProperty('--c1', t[0]); r.setProperty('--c2', t[1]); } });
     return () => { live = false; };
   }, [current?.id, current?.cover]);
+
+  const resumePlayback = useCallback(() => {
+    outputLost.current = false;
+    if (roomTransport.current?.(true)) return;
+    autoplay.current = true;
+    if (audio.current?.getAttribute('src')) audio.current.play().catch(() => {});
+  }, []);
+  const pausePlayback = useCallback(() => {
+    iosPendingResume.current = null;
+    if (roomTransport.current?.(false)) return;
+    autoplay.current = false;
+    audio.current?.pause();
+    setLoading(false);
+  }, []);
 
   // lock-screen / media-key integration
   useEffect(() => {
@@ -519,8 +580,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
     const actions: [MediaSessionAction, MediaSessionActionHandler][] = [
-      ['play', () => { if (!roomTransport.current?.(true)) audio.current?.play().catch(() => {}); }],
-      ['pause', () => { iosPendingResume.current = null; if (!roomTransport.current?.(false)) audio.current?.pause(); }],
+      ['play', resumePlayback],
+      ['pause', pausePlayback],
       ['previoustrack', () => prevRef.current()],
       ['nexttrack', () => next()],
       ['seekto', d => { if (d.seekTime != null) { if (roomQueueHandler.current) roomQueueHandler.current({ type: 'seek', position: d.seekTime }); else if (audio.current) audio.current.currentTime = d.seekTime; } }],
@@ -533,24 +594,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         try { ms.setActionHandler(action, null); } catch { /* Unsupported action. */ }
       }
     };
-  }, [next]);
+  }, [next, resumePlayback, pausePlayback]);
   useEffect(() => {
     if (!('mediaSession' in navigator)) return;
     if (!current) navigator.mediaSession.playbackState = 'none';
     else if (!ios.current) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
   }, [current, playing]);
 
-  // remember the queue between visits
+  // Keep Android's lock screen on the same track and clock as the WebView.
   useEffect(() => {
     const bridge = (window as Window & { NestuneNative?: { postMessage: (data: string) => void } }).NestuneNative;
     if (!bridge) return;
-    const sync = () => bridge.postMessage(JSON.stringify({ type: 'media', id: current?.id || '', title: current?.name || '',
-      artist: current?.artists.map(a => a.name).join(' / ') || '', album: current?.album.name || '', playing,
-      position: audio.current?.currentTime || 0, duration: Number.isFinite(audio.current?.duration) ? audio.current!.duration : current?.duration || 0 }));
+    const sync = () => {
+      const a = audio.current;
+      const state = a && currentAudioState(a, audioSong.current, current?.id);
+      bridge.postMessage(JSON.stringify({ type: 'media', id: current?.id || '', title: current?.name || '',
+        artist: current?.artists.map(a => a.name).join(' / ') || '', album: current?.album.name || '',
+        playing: playing && !!state?.playing && !outputLost.current, position: state?.position ?? pendingSeek.current,
+        duration: state && a && Number.isFinite(a.duration) ? a.duration : current?.duration || 0 }));
+    };
     const control = (event: Event) => {
-      const { action, position } = (event as CustomEvent).detail || {};
-      if (action === 'play') { if (!roomTransport.current?.(true)) audio.current?.play().catch(() => {}); }
-      else if (action === 'pause') { if (!roomTransport.current?.(false)) audio.current?.pause(); }
+      const { action, position, outputLost } = (event as CustomEvent).detail || {};
+      if (action === 'pause' && outputLost) pauseForOutputLoss();
+      else if (action === 'play') resumePlayback();
+      else if (action === 'pause') pausePlayback();
       else if (action === 'next') next();
       else if (action === 'previous') prevRef.current();
       else if (action === 'seek' && typeof position === 'number' && Number.isFinite(position)) {
@@ -565,7 +632,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     element?.addEventListener('seeked', sync);
     window.addEventListener('nt:media', control);
     return () => { clearInterval(timer); element?.removeEventListener('seeked', sync); window.removeEventListener('nt:media', control); };
-  }, [current, playing, next]);
+  }, [current, playing, next, pauseForOutputLoss, resumePlayback, pausePlayback]);
 
   useEffect(() => {
     if (!me || !restored.current || followingRoom.current || personalQueue.current) return;
@@ -588,10 +655,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (roomQueueHandler.current) {
       const songs = all.filter(song => !isDeviceSong(song.id) && song.access?.playable !== false).slice(0, 500);
       if (!songs.length) { toast('一起听需要使用双方都能访问的歌曲'); return; }
+      outputLost.current = false;
       roomQueueHandler.current({ type: 'replace', songIds: songs.map(song => song.id), index: Math.max(0, songs.findIndex(song => song.id === all[start]?.id)), mode }); return;
     }
     const songs = all.filter(s => s.access?.playable !== false);
     if (!songs.length) { toast(all[0]?.access?.reason || '这些歌曲暂时都无法播放'); return; }
+    outputLost.current = false;
     const target = all[Math.max(0, Math.min(start, all.length - 1))];
     const initial = mode === 'shuffle' ? shuffleNext(songs, -1) : undefined;
     const at = initial?.index ?? Math.max(0, songs.findIndex(s => s.id === target?.id));
@@ -602,6 +671,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setQueue(songs); setIndex(at); setLoadKey(k => k + 1);
   }, [toast]);
   const toggle = useCallback(() => {
+    if (outputLost.current && roomQueueHandler.current) { resumePlayback(); return; }
+    outputLost.current = false;
     if (roomTransport.current?.()) return;
     const a = audio.current;
     if (!a || !live.current.queue.length) return;
@@ -610,9 +681,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (point?.id === live.current.queue[live.current.index]?.id) pendingSeek.current = point?.position ?? 0;
       autoplay.current = true; setLoadKey(k => k + 1); return;
     }
-    if (a.paused || iosPendingResume.current) { setError(null); a.play().catch(() => {}); }
-    else { iosPendingResume.current = null; a.pause(); }
-  }, []);
+    if (a.paused || iosPendingResume.current) { autoplay.current = true; setError(null); a.play().catch(() => {}); }
+    else { autoplay.current = false; iosPendingResume.current = null; a.pause(); }
+  }, [resumePlayback]);
   const prev = useCallback(() => {
     if (roomQueueHandler.current) { roomQueueHandler.current({ type: 'prev' }); return; }
     const a = audio.current, { queue: q, index: i } = live.current;
@@ -635,7 +706,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const position = element.currentTime;
     return () => {
       element.removeEventListener('play', manualPlay);
-      if (wasPlaying && !interrupted && element === audio.current && element.src === src && live.current.index === index && element.paused && Math.abs(element.currentTime - position) < .5) {
+      if (!outputLost.current && wasPlaying && !interrupted && element === audio.current && element.src === src && live.current.index === index && element.paused && Math.abs(element.currentTime - position) < .5) {
         element.play().catch(() => {});
       }
     };
@@ -647,7 +718,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const followPlayback = useCallback((song: Song | null, position: number, shouldPlay: boolean) => {
     const a = audio.current;
     if (!a) return;
-    if (!song) { a.pause(); return; }
+    if (!song || outputLost.current) { a.pause(); return; }
     const target = song.duration ? Math.min(position, Math.max(0, song.duration - 0.1)) : position;
     const { queue: currentQueue, index: currentIndex } = live.current;
     if (currentQueue[currentIndex]?.id !== song.id) {
@@ -657,8 +728,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (a.error) return;
-    if (a.readyState < 1) pendingSeek.current = target;
-    else if (Math.abs(a.currentTime - target) > (shouldPlay ? 1.2 : 0.3)) {
+    autoplay.current = shouldPlay;
+    if (audioSong.current !== song.id || a.readyState < 1) {
+      pendingSeek.current = target;
+      if (!shouldPlay) a.pause();
+      else if (audioSong.current === song.id && a.getAttribute('src') && a.paused) a.play().catch(() => {});
+      return;
+    }
+    if (!a.seeking && Math.abs(a.currentTime - target) > (shouldPlay ? 1.2 : 0.3)) {
       a.currentTime = target;
       setClock(a.currentTime, clock.duration);
     }
@@ -675,8 +752,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (song.access?.playable === false) { toast(song.access.reason || '这首歌暂时无法播放'); return; }
     if (roomQueueHandler.current) {
       if (isDeviceSong(song.id)) { toast('设备本地文件需要先上传并分享，才能加入一起听'); return; }
+      outputLost.current = false;
       roomQueueHandler.current({ type: 'playNow', songId: song.id }); return;
     }
+    outputLost.current = false;
     const { queue: existing, index: currentIndex } = live.current;
     let at = existing.findIndex(item => item.id === song.id);
     const songs = [...existing];
@@ -715,7 +794,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     live.current = { ...live.current, queue: combined, index: existing.length ? live.current.index : 0 };
     if (!existing.length) shuffle.current = createShuffle(combined, 0);
     setQueue(combined);
-    if (!existing.length) { autoplay.current = true; pendingSeek.current = 0; setIndex(0); setLoadKey(key => key + 1); }
+    if (!existing.length) { outputLost.current = false; autoplay.current = true; pendingSeek.current = 0; setIndex(0); setLoadKey(key => key + 1); }
     toast('已接到播放列表末尾');
     return state;
   }, [toast]);
@@ -736,7 +815,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const at = pick?.index ?? Math.min(i, rest.length - 1);
       shuffle.current = pick?.state ?? createShuffle(rest, at, shuffle.current);
       live.current = { ...live.current, queue: rest, index: at };
-      setQueue(rest); autoplay.current = live.current.playing; setIndex(at); setLoadKey(k => k + 1);
+      setQueue(rest); pendingSeek.current = 0; autoplay.current = live.current.playing; setIndex(at); setLoadKey(k => k + 1);
     } else { setQueue(q.filter((_, k) => k !== i)); if (i < cur) setIndex(cur - 1); }
     function resetUserStatePlayer() { shuffle.current = emptyShuffle(); live.current = { ...live.current, queue: [], index: -1 }; audio.current?.pause(); audio.current?.removeAttribute('src'); setQueue([]); setIndex(-1); setPlaying(false); setClock(0, 0); }
   }, []);
@@ -806,6 +885,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [me?.id, toast]);
   const setRoomQueueHandler = useCallback((handler: ((command: QueueCommand) => void | Promise<void>) | null) => { roomQueueHandler.current = handler; }, []);
   const jumpTo = useCallback((index: number) => {
+    outputLost.current = false;
     if (roomQueueHandler.current) { if (roomKeys.current[index]) roomQueueHandler.current({ type: 'jump', key: roomKeys.current[index] }); return; }
     go(index);
   }, [go]);

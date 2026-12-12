@@ -7,6 +7,7 @@ import { mmss, unplayableText } from '@/lib/util';
 import { Cover } from './Cover';
 import { Icon } from './Icon';
 import { Loading } from './Loading';
+import { matchedTranslation } from '@/lib/search-ranking';
 import { sourceIds } from '@/lib/music-ids';
 import { MusicSources } from './MusicSources';
 import { PlayingIndicator } from './PlayingIndicator';
@@ -15,7 +16,7 @@ import { locateSong } from '@/lib/locate-song';
 import { GuideHelp } from './UsageGuide';
 export { Loading } from './Loading';
 
-export function SongList({ songs, num = true, onRemove }: { songs: Song[]; num?: boolean; onRemove?: (s: Song) => void }) {
+export function SongList({ songs, num = true, onRemove, query }: { songs: Song[]; query?: string; num?: boolean; onRemove?: (s: Song) => void }) {
   const app = useApp();
   const selected = useRef<HTMLDivElement>(null);
   const currentIds = app.current ? new Set(sourceIds(app.current)) : null;
@@ -27,13 +28,14 @@ export function SongList({ songs, num = true, onRemove }: { songs: Song[]; num?:
       {songs.map((s, i) => {
         const cur = i === playingIndex;
         const bad = s.access?.playable === false;
+        const translated = query && matchedTranslation(query, s);
         const device = isDeviceSong(s.id);
         return (
           <div key={`${s.id}-${i}`} ref={cur ? selected : undefined} tabIndex={-1} className={`tr ${cur ? 'cur' : ''} ${bad ? 'dim' : ''}`} data-playing={cur ? app.playing && !app.loading : undefined} onClick={() => (bad ? app.toast(s.access?.reason || '这首歌暂时无法播放') : app.playNow(s))}>
             <div className="no">{cur ? app.loading ? <Loading inline label="正在缓冲歌曲" /> : <PlayingIndicator playing={app.playing} /> : i + 1}</div>
             <Cover src={s.cover} seed={s.id} />
             <div className="t1">
-              <div className="nm t1">{device ? <button className="song-name" aria-label={`播放 ${s.name}`}>{s.name}</button> : <span className="song-name">{s.name}</span>}
+              <div className="nm t1">{device ? <button className="song-name" aria-label={`播放 ${s.name}`}>{s.name}</button> : <span className="song-name">{s.name}{translated && `（${translated}）`}</span>}
                 {bad && <span className="qtag bad">{unplayableText(s.access?.reason)}</span>}
               </div>
               <div className="sub sm t1">

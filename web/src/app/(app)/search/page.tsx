@@ -135,7 +135,7 @@ function SearchView({ initialQuery, type }: { initialQuery: string; type: Search
       {busy && !items.length && <Loading />}
       {!busy && !err && q.trim() && searched && !items.length && <Empty text="没有找到相关内容，试试换个关键词。" />}
 
-      {type === 'song' && <SongList songs={items as Song[]} />}
+      {type === 'song' && <SongList songs={items as Song[]} query={initialQuery} />}
       {type !== 'song' && items.length > 0 && (
         <div className="grid">
           {items.map((it: any) => (

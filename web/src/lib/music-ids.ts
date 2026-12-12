@@ -9,6 +9,13 @@ export const sourceIds = (s: Song) => [...new Set([s.id, s.canonicalId, ...music
 const norm = (s: string) => s.normalize('NFKC').toLocaleLowerCase().replace(/[\p{P}\p{Z}\s]/gu, '');
 const title = (s: Song) => norm(s.recordingTitle || s.name);
 const artists = (s: Song) => [...new Set(s.artists.map(a => norm(a.name)).filter(Boolean))].sort();
+/** Translated names are search evidence only, never recording identity. */
+export function titleAliases(...fields: unknown[]): string[] | undefined {
+  const names = fields.flat().filter((v): v is string => typeof v === 'string')
+    .map(v => v.replace(/<[^>]*>/g, '').trim().slice(0, 160)).filter(Boolean);
+  return names.length ? [...new Set(names)].slice(0, 12) : undefined;
+}
+
 export function normalizeIsrc(value: unknown) {
   if (typeof value !== 'string') return undefined;
   const code = value.toUpperCase().replace(/[\s-]/g, '');
@@ -42,6 +49,7 @@ export function mergeSongPages(previous: Song[], next: Song[]): Song[] {
     if (!sources.length) { result[first.index] = { ...first.old, ...song }; continue; }
     const canonicalId = song.canonicalId || first.old.canonicalId || first.old.id;
     result[first.index] = { ...first.old, ...song, id: canonicalId, canonicalId, sources,
+      titleAliases: titleAliases(...matches.map(m => m.old.titleAliases), song.titleAliases),
       access: sources.some(source => source.access?.playable !== false) ? { playable: true, max: song.access?.max || first.old.access?.max || 'standard' } : song.access };
     for (const { index } of duplicates.reverse()) result.splice(index, 1);
   }

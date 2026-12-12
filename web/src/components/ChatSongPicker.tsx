@@ -2,6 +2,7 @@
 import { Loading } from './Loading';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { matchedTranslation } from '@/lib/search-ranking';
 import { isDeviceSong } from '@/lib/device-music';
 import type { Song } from '@/lib/types';
 import { Cover } from './Cover';
@@ -56,10 +57,12 @@ export function ChatSongPicker({ current, busy, onShare, onClose, savedIds, purp
   const verb = adding ? '添加' : '分享';
 
   function renderSong(song: Song): ReactNode {
+    const translated = tab === 'search' && matchedTranslation(keyword, song);
+    const title = translated ? `${song.name}（${translated}）` : song.name;
     const saved = adding && savedIds?.has(song.id);
-    const button = <button type="button" className="chat-song-row" key={song.id} aria-label={`${saved ? '已添加' : verb} ${song.name}`} disabled={busy || saved} onClick={() => onShare(song.id)}>
+    const button = <button type="button" className="chat-song-row" key={song.id} aria-label={`${saved ? '已添加' : verb} ${title}`} disabled={busy || saved} onClick={() => onShare(song.id)}>
       <Cover src={song.cover} seed={song.id} />
-      <span className="chat-song-text"><b className="t1">{song.name}</b><small className="t1">{song.artists.map(artist => artist.name).join(' / ')}</small></span>
+      <span className="chat-song-text"><b className="t1">{title}</b><small className="t1">{song.artists.map(artist => artist.name).join(' / ')}</small></span>
       <Icon n={saved ? 'check' : adding ? 'plus' : 'send'} s={16} />
     </button>;
     return (purpose === 'friend' || purpose === 'domain-add' && !saved) ? <CanvasSource key={song.id} source={{ kind: 'song', songId: song.id, name: song.name, cover: song.cover, previewSong: song }}>{button}</CanvasSource> : button;
