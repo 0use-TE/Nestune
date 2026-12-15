@@ -8,6 +8,13 @@ export type ReleaseNote = {
 };
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: '1.2.43',
+    date: '2026 年 12 月 15 日',
+    title: '修复播放详情页与歌词重叠',
+    summary: '较长的歌名和专辑信息会在左栏内显示，封面和播放按钮不会再被歌词盖住。',
+    sections: [],
+  },
+  {
     version: '1.2.42',
     date: '2026 年 12 月 12 日',
     title: '译名搜歌与耳机断开暂停',
